@@ -5,13 +5,13 @@ version: "3"
 
 # This information is used to generate the build assets.
 info:
-  companyName: "xob0t" # The name of the company
-  productName: "gotohp" # The name of the application
-  productIdentifier: "com.xob0t.gotohp" # The unique product identifier
-  description: "Google Photos Unofficial Client" # The application description
-  copyright: "" # Copyright text
+  companyName: "PhotiOS" # The name of the company
+  productName: "PhotiOS" # The name of the application
+  productIdentifier: "com.photios.app" # The unique product identifier
+  description: "Unofficial Google Photos desktop client with iPhone and Android detection" # The application description
+  copyright: "MIT License - Based on gotohp" # Copyright text
   comments: "" # Comments
-  version: "0.11.0" # The application version, managed by Release Please (x-release-please-version)
+  version: "1.1.0" # The application version, managed by Release Please (x-release-please-version)
 
 # Dev mode configuration
 dev_mode:

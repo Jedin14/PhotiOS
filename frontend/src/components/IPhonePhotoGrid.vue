@@ -1,1468 +1,702 @@
 <script setup lang="ts">
-import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
-import {
-  Check,
-  CheckCheck,
-  Upload,
-  Image as ImageIcon,
-  X,
-  ArrowLeft,
-  FolderPlus,
-  Cloud,
-  Play,
-  Maximize2,
-  ChevronLeft,
-  ChevronRight,
-  Folder,
-  Layers,
-  Sparkles
-} from '@lucide/vue'
-import Button from './ui/button/Button.vue'
-import Input from './ui/input/Input.vue'
-import Label from './ui/label/Label.vue'
-import SupportButton from './SupportButton.vue'
-import * as IPhoneService from '../../bindings/app/core/iphoneservice'
+import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, triggerRef } from 'vue'
+import { ArrowLeft, FolderPlus, Maximize2, Play, Upload } from '@lucide/vue'
+import { phones, type PhonePhoto } from '@/utils/phones'
+import { formatBytes } from '@/utils/format'
+import { useToastFloor } from '@/utils/toastFloor'
+import AlbumSheet, { type AlbumChoice } from './AlbumSheet.vue'
+import PhotoLightbox from './PhotoLightbox.vue'
+import BentoStats from './fx/BentoStats.vue'
+import CheckDraw from './fx/CheckDraw.vue'
+import Odometer from './fx/Odometer.vue'
+import PhotoThumb from './fx/PhotoThumb.vue'
+import ProgressButton from './fx/ProgressButton.vue'
+import TextDecode from './fx/TextDecode.vue'
+import { vMagnetic } from './fx/motion'
 
-export interface IPhonePhoto {
-  path: string
-  fileName: string
-  size: number
-  extension: string
-  thumbnail?: string
-  isSynced: boolean
-}
-
-export interface ScanResult {
-  photos: IPhonePhoto[]
-  totalOnPhone: number
-  unsyncedCount: number
-  syncedCount: number
-}
-
-export interface UploadOptions {
+export interface PhoneUpload {
   paths: string[]
-  albumMode: 'none' | 'name' | 'auto'
-  albumName?: string
+  album: AlbumChoice | null
 }
 
-const props = defineProps<{
-  scanResult: ScanResult
-  isUploading: boolean
-}>()
+defineProps<{ starting: boolean }>()
+const emit = defineEmits<{ upload: [request: PhoneUpload] }>()
 
-const emit = defineEmits<{
-  upload: [options: UploadOptions]
-  uploadSelected: [paths: string[]]
-  uploadAll: []
-  back: []
-}>()
+const { state, photos, scanPercent } = phones
 
-// Selected photos
-const selectedPaths = ref<Set<string>>(new Set())
-const isAllSelected = computed(() => {
-  return props.scanResult.photos.length > 0 &&
-    selectedPaths.value.size === props.scanResult.photos.length
-})
-const selectedCount = computed(() => selectedPaths.value.size)
-
-// Lazy thumbnails cache
-const lazyThumbnails = ref<Record<string, string>>({})
-
-async function loadMissingThumbnail(path: string) {
-  if (lazyThumbnails.value[path]) return
-  try {
-    const thumb = await IPhoneService.GetThumbnail(path)
-    if (thumb) {
-      lazyThumbnails.value[path] = thumb
-    }
-  } catch (err) {
-    console.debug('Failed to get thumbnail for', path, err)
-  }
-}
-
-// Lightbox preview state
-const previewIndex = ref<number | null>(null)
-const highResPreviews = ref<Record<string, string>>({})
-
-const previewPhoto = computed(() => {
-  if (previewIndex.value === null || !props.scanResult.photos[previewIndex.value]) {
-    return null
-  }
-  return props.scanResult.photos[previewIndex.value]
-})
-
-async function loadPreview(path: string) {
-  if (highResPreviews.value[path]) return
-  try {
-    const preview = await IPhoneService.GetPreview(path)
-    if (preview) {
-      highResPreviews.value[path] = preview
-    }
-  } catch (err) {
-    console.debug('Failed to get high-res preview for', path, err)
-  }
-}
-
-function openPreview(index: number) {
-  previewIndex.value = index
-  const p = props.scanResult.photos[index]
-  if (p) {
-    if (!p.thumbnail && !lazyThumbnails.value[p.path]) {
-      loadMissingThumbnail(p.path)
-    }
-    loadPreview(p.path)
-  }
-}
-
-function closePreview() {
-  previewIndex.value = null
-}
-
-function nextPreview() {
-  if (previewIndex.value !== null && previewIndex.value < props.scanResult.photos.length - 1) {
-    openPreview(previewIndex.value + 1)
-  }
-}
-
-function prevPreview() {
-  if (previewIndex.value !== null && previewIndex.value > 0) {
-    openPreview(previewIndex.value - 1)
-  }
-}
-
-// Album modal state
-const showAlbumModal = ref(false)
-type AlbumMode = 'new' | 'existing' | 'auto'
-const albumTab = ref<AlbumMode>('new')
-const newAlbumName = ref('')
-const existingAlbumKeyOrName = ref('')
-
-// Compute suggested album names based on current date
-const defaultSuggestions = computed(() => {
-  const now = new Date()
-  const monthNames = [
-    'January', 'February', 'March', 'April', 'May', 'June',
-    'July', 'August', 'September', 'October', 'November', 'December'
+const stats = computed(() => {
+  const scan = state.scan
+  return [
+    { label: scan?.running ? 'New so far' : 'New', value: photos.value.length, tone: 'new' as const },
+    { label: 'Backed up', value: phones.backedUp.value, tone: 'good' as const },
+    { label: 'On phone', value: scan?.total ?? 0 },
   ]
-  const currentMonth = `${monthNames[now.getMonth()]} ${now.getFullYear()}`
-  const prevDate = new Date(now.getFullYear(), now.getMonth() - 1, 1)
-  const prevMonth = `${monthNames[prevDate.getMonth()]} ${prevDate.getFullYear()}`
-  return ['iPhone Photos', currentMonth, prevMonth]
 })
 
-function selectSuggestion(name: string) {
-  newAlbumName.value = name
+// ---- Selection ----
+// Photos are selected unless listed as an exception, or the other way around, so
+// photos that arrive during a scan follow whatever was chosen for all.
+const selectNew = ref(true)
+const exceptions = shallowRef(new Set<string>())
+
+function isSelected(path: string): boolean {
+  return selectNew.value !== exceptions.value.has(path)
 }
 
-function togglePhoto(path: string) {
-  const newSet = new Set(selectedPaths.value)
-  if (newSet.has(path)) {
-    newSet.delete(path)
-  } else {
-    newSet.add(path)
-  }
-  selectedPaths.value = newSet
+const selected = computed(() => photos.value.filter(photo => isSelected(photo.path)))
+const selectedBytes = computed(() => selected.value.reduce((sum, photo) => sum + photo.size, 0))
+const allSelected = computed(() => photos.value.length > 0 && selected.value.length === photos.value.length)
+
+function toggle(path: string) {
+  if (!exceptions.value.delete(path)) exceptions.value.add(path)
+  triggerRef(exceptions)
 }
 
-function selectAll() {
-  if (isAllSelected.value) {
-    selectedPaths.value = new Set()
-  } else {
-    selectedPaths.value = new Set(props.scanResult.photos.map(p => p.path))
-  }
+function toggleAll() {
+  selectNew.value = !allSelected.value
+  exceptions.value = new Set()
 }
 
-function isVideo(photo: IPhonePhoto): boolean {
-  const ext = (photo.extension || '').toLowerCase()
-  return ext === '.mov' || ext === '.mp4' || ext === '.m4v'
-}
+// ---- Grid ----
+// Only the rows on screen exist in the page, which keeps scrolling smooth with
+// tens of thousands of photos.
+const GAP = 4
+const INFO_HEIGHT = 32
+const OVERSCAN = 2
 
-function formatBytes(bytes: number): string {
-  if (bytes === 0) return '0 B'
-  const k = 1024
-  const sizes = ['B', 'KB', 'MB', 'GB']
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i]
-}
+const scroller = ref<HTMLElement | null>(null)
+const view = reactive({ width: 0, height: 0, top: 0 })
+const entering = ref(true)
 
-// Upload handlers
-function handleUploadOnly() {
-  const paths = Array.from(selectedPaths.value)
-  emit('upload', {
-    paths,
-    albumMode: 'none',
+const columns = computed(() => Math.max(3, Math.floor(view.width / 170)))
+const cellWidth = computed(() => (view.width - GAP * (columns.value - 1)) / columns.value)
+const rowHeight = computed(() => cellWidth.value + INFO_HEIGHT + GAP)
+const rowCount = computed(() => Math.ceil(photos.value.length / columns.value))
+const firstRow = computed(() => Math.max(0, Math.floor(view.top / rowHeight.value) - OVERSCAN))
+const lastRow = computed(() => Math.min(rowCount.value, Math.ceil((view.top + view.height) / rowHeight.value) + OVERSCAN))
+
+// Cells that scroll out of view are reused for the ones coming in. The number of
+// slots stays the same at every scroll position, so nothing is created or
+// destroyed while scrolling.
+const slots = computed(() => (Math.ceil(view.height / rowHeight.value) + 1 + 2 * OVERSCAN) * columns.value)
+
+const cells = computed(() => {
+  if (view.width === 0) return []
+  const start = firstRow.value * columns.value
+  return photos.value
+    .slice(start, lastRow.value * columns.value)
+    .map((photo, i) => ({ photo, index: start + i, slot: (start + i) % slots.value }))
+})
+
+let scrollFrame = 0
+function onScroll() {
+  if (scrollFrame) return
+  scrollFrame = requestAnimationFrame(() => {
+    scrollFrame = 0
+    if (scroller.value) view.top = scroller.value.scrollTop
   })
-  emit('uploadSelected', paths)
 }
 
-function openAlbumModal() {
-  if (!newAlbumName.value && defaultSuggestions.value.length > 1) {
-    newAlbumName.value = defaultSuggestions.value[1] // Default to current month
-  }
-  showAlbumModal.value = true
-}
-
-function closeAlbumModal() {
-  showAlbumModal.value = false
-}
-
-function handleConfirmAlbumUpload() {
-  const paths = Array.from(selectedPaths.value)
-  if (albumTab.value === 'auto') {
-    emit('upload', {
-      paths,
-      albumMode: 'auto',
-    })
-  } else if (albumTab.value === 'new') {
-    emit('upload', {
-      paths,
-      albumMode: 'name',
-      albumName: newAlbumName.value.trim() || 'iPhone Photos',
-    })
-  } else {
-    emit('upload', {
-      paths,
-      albumMode: 'name',
-      albumName: existingAlbumKeyOrName.value.trim(),
-    })
-  }
-  emit('uploadSelected', paths)
-  showAlbumModal.value = false
-}
-
-// Keyboard shortcuts for lightbox & modal
-function handleKeyDown(e: KeyboardEvent) {
-  if (showAlbumModal.value) {
-    if (e.key === 'Escape') closeAlbumModal()
-    return
-  }
-  if (previewIndex.value !== null) {
-    if (e.key === 'Escape') closePreview()
-    else if (e.key === 'ArrowRight') nextPreview()
-    else if (e.key === 'ArrowLeft') prevPreview()
-    else if (e.key === ' ') {
-      e.preventDefault()
-      if (previewPhoto.value) togglePhoto(previewPhoto.value.path)
-    }
-  }
-}
+const resizer = new ResizeObserver(([entry]) => {
+  view.width = entry.contentRect.width
+  view.height = entry.contentRect.height
+})
+let enterTimer: ReturnType<typeof setTimeout>
 
 onMounted(() => {
-  window.addEventListener('keydown', handleKeyDown)
-  // Check for any missing thumbnails and load them
-  for (const photo of props.scanResult.photos) {
-    if (!photo.thumbnail) {
-      loadMissingThumbnail(photo.path)
-    }
-  }
+  if (scroller.value) resizer.observe(scroller.value)
+  enterTimer = setTimeout(() => { entering.value = false }, 900)
 })
-
 onUnmounted(() => {
-  window.removeEventListener('keydown', handleKeyDown)
+  resizer.disconnect()
+  cancelAnimationFrame(scrollFrame)
+  clearTimeout(enterTimer)
 })
 
-// Auto-select all on mount
-watch(() => props.scanResult.photos, (photos) => {
-  if (photos.length > 0 && selectedPaths.value.size === 0) {
-    selectedPaths.value = new Set(photos.map(p => p.path))
+function isVideo(photo: PhonePhoto): boolean {
+  return ['.mov', '.mp4', '.m4v', '.3gp', '.mkv', '.webm', '.avi'].includes(photo.extension)
+}
+
+// ---- Upload ----
+const actionBar = ref<HTMLElement | null>(null)
+const albumButton = ref<HTMLElement | null>(null)
+useToastFloor(actionBar)
+
+const previewIndex = ref<number | null>(null)
+const albumFor = ref<string[] | null>(null)
+const albumOriginX = computed(() => {
+  const box = albumFor.value && albumButton.value?.getBoundingClientRect()
+  return box ? box.left + box.width / 2 : 0
+})
+
+function uploadNow(paths: string[]) {
+  if (paths.length > 0) emit('upload', { paths, album: null })
+}
+
+function confirmAlbum(album: AlbumChoice) {
+  const paths = albumFor.value ?? []
+  albumFor.value = null
+  if (paths.length > 0) emit('upload', { paths, album })
+}
+
+const selectedPaths = () => selected.value.map(photo => photo.path)
+
+// ---- Drag to upload ----
+// Dragging a photo lifts it, together with the rest of the selection if it is
+// part of it, and dropping it on a button uploads just those.
+const uploadButton = ref<HTMLElement | null>(null)
+const drag = reactive({
+  active: false,
+  settling: false,
+  x: 0,
+  y: 0,
+  tilt: 0,
+  photos: [] as PhonePhoto[],
+  target: '' as '' | 'upload' | 'album',
+})
+let press: { photo: PhonePhoto, id: number, x: number, y: number } | null = null
+let suppressClick = false
+
+function onPress(event: PointerEvent, photo: PhonePhoto) {
+  suppressClick = false
+  if (event.button !== 0 || event.pointerType === 'touch' || drag.settling) return
+  if ((event.target as Element).closest('.cell-preview')) return
+  press = { photo, id: event.pointerId, x: event.clientX, y: event.clientY }
+}
+
+function contains(element: HTMLElement | null, event: PointerEvent): boolean {
+  const box = element?.getBoundingClientRect()
+  return !!box && event.clientX >= box.left && event.clientX <= box.right
+    && event.clientY >= box.top - 12 && event.clientY <= box.bottom + 12
+}
+
+function onMove(event: PointerEvent) {
+  if (!press || event.pointerId !== press.id) return
+  if (!drag.active) {
+    if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < 8) return
+    drag.active = true
+    drag.photos = isSelected(press.photo.path)
+      ? [press.photo, ...selected.value.filter(photo => photo !== press?.photo)]
+      : [press.photo]
+    ;(event.currentTarget as Element).setPointerCapture(event.pointerId)
   }
-  // Check for missing thumbnails
-  for (const p of photos) {
-    if (!p.thumbnail && !lazyThumbnails.value[p.path]) {
-      loadMissingThumbnail(p.path)
-    }
+  drag.tilt = Math.max(-9, Math.min(9, (event.clientX - drag.x) * 0.8))
+  drag.x = event.clientX
+  drag.y = event.clientY
+  drag.target = contains(uploadButton.value, event) ? 'upload' : contains(albumButton.value, event) ? 'album' : ''
+}
+
+function onRelease(event: PointerEvent) {
+  if (!press || event.pointerId !== press.id) return
+  const origin = press
+  press = null
+  if (!drag.active) return
+  suppressClick = true
+
+  const paths = drag.photos.map(photo => photo.path)
+  if (event.type === 'pointerup' && drag.target === 'upload') uploadNow(paths)
+  else if (event.type === 'pointerup' && drag.target === 'album') albumFor.value = paths
+  else {
+    // Dropped elsewhere: float back to where it came from.
+    drag.settling = true
+    drag.tilt = 0
+    drag.x = origin.x
+    drag.y = origin.y
+    setTimeout(() => { drag.active = drag.settling = false }, 260)
+    return
   }
-}, { immediate: true })
+  drag.active = false
+  drag.target = ''
+}
+
+function onCellClick(photo: PhonePhoto) {
+  if (suppressClick) suppressClick = false
+  else toggle(photo.path)
+}
 </script>
 
 <template>
-  <div class="photo-grid-container">
-    <!-- Header -->
-    <div class="grid-header">
-      <button class="back-button" title="Back" @click="emit('back')">
-        <ArrowLeft :size="16" />
+  <div
+    class="photos"
+    @pointermove="onMove"
+    @pointerup="onRelease"
+    @pointercancel="onRelease"
+  >
+    <header>
+      <button
+        type="button"
+        class="back"
+        aria-label="Back"
+        title="Back"
+        @click="state.view = 'home'"
+      >
+        <ArrowLeft :size="17" />
       </button>
-      <div class="header-info">
-        <div class="header-title-row">
-          <h2 class="header-title">Unsynced iPhone Media</h2>
-          <span class="brand-pill">
-            <Sparkles :size="10" /> PhotiOS
-          </span>
-        </div>
-        <p class="header-subtitle">
-          {{ scanResult.unsyncedCount }} of {{ scanResult.totalOnPhone }} photos need uploading
+      <div class="heading">
+        <h2><TextDecode :text="state.scan?.device.name ?? 'Phone'" /></h2>
+        <p v-if="state.scan?.running">
+          Still scanning, {{ scanPercent }}% done
+        </p>
+        <p v-else>
+          Not in Google Photos yet
         </p>
       </div>
-      <SupportButton variant="compact" class="grid-support-btn" />
-    </div>
-
-    <!-- Stats bar -->
-    <div class="stats-bar">
-      <div class="stat">
-        <span class="stat-value">{{ scanResult.totalOnPhone }}</span>
-        <span class="stat-label">On Phone</span>
-      </div>
-      <div class="stat-divider" />
-      <div class="stat">
-        <span class="stat-value synced">{{ scanResult.syncedCount }}</span>
-        <span class="stat-label">Synced</span>
-      </div>
-      <div class="stat-divider" />
-      <div class="stat">
-        <span class="stat-value unsynced">{{ scanResult.unsyncedCount }}</span>
-        <span class="stat-label">Unsynced</span>
-      </div>
-    </div>
-
-    <!-- Selection controls -->
-    <div class="selection-bar">
-      <button class="select-all-button" @click="selectAll">
-        <CheckCheck :size="14" />
-        <span>{{ isAllSelected ? 'Deselect All' : 'Select All' }}</span>
+      <button
+        type="button"
+        class="select-all"
+        :aria-pressed="allSelected"
+        :disabled="photos.length === 0"
+        @click="toggleAll"
+      >
+        <span
+          class="tick"
+          :class="{ on: allSelected }"
+        ><CheckDraw
+          :checked="allSelected"
+          :size="11"
+        /></span>
+        All
       </button>
-      <div v-if="selectedCount > 0" class="selection-count">
-        <span class="count-badge">{{ selectedCount }}</span>
-        <span class="count-label">selected</span>
-      </div>
-    </div>
+    </header>
 
-    <!-- Photo grid -->
-    <div class="photo-grid-scroll">
-      <div class="photo-grid">
+    <BentoStats
+      class="stats"
+      :stats="stats"
+    />
+
+    <div
+      ref="scroller"
+      class="scroller"
+      @scroll.passive="onScroll"
+    >
+      <p
+        v-if="photos.length === 0"
+        class="empty"
+      >
+        Everything here has been uploaded.
+      </p>
+      <div
+        class="grid"
+        :style="{
+          height: `${rowCount * rowHeight}px`,
+          paddingTop: `${firstRow * rowHeight}px`,
+          gridTemplateColumns: `repeat(${columns}, 1fr)`,
+          gridAutoRows: `${rowHeight - GAP}px`,
+        }"
+      >
         <div
-          v-for="(photo, index) in scanResult.photos"
-          :key="photo.path"
-          class="photo-cell"
-          :class="{ selected: selectedPaths.has(photo.path) }"
-          :style="{ '--enter-delay': Math.min(index * 25, 400) + 'ms' }"
-          @click="togglePhoto(photo.path)"
-          @dblclick.stop="openPreview(index)"
+          v-for="{ photo, index, slot } in cells"
+          :key="slot"
+          class="cell"
+          :class="{
+            selected: isSelected(photo.path),
+            seq: entering,
+            lifted: drag.active && drag.photos[0] === photo,
+          }"
+          :style="entering ? { '--i': Math.min(index, 18) } : undefined"
+          role="checkbox"
+          tabindex="0"
+          :aria-checked="isSelected(photo.path)"
+          :aria-label="photo.fileName"
+          @pointerdown="onPress($event, photo)"
+          @click="onCellClick(photo)"
+          @dblclick="previewIndex = index"
+          @keydown.space.prevent="toggle(photo.path)"
+          @keydown.enter="previewIndex = index"
         >
-          <div class="photo-thumbnail">
-            <img 
-              v-if="photo.thumbnail || lazyThumbnails[photo.path]"
-              :src="photo.thumbnail || lazyThumbnails[photo.path]" 
+          <div class="cell-photo">
+            <PhotoThumb
+              :path="photo.path"
               :alt="photo.fileName"
-              loading="lazy"
             />
-            <div v-else class="photo-placeholder">
-              <ImageIcon :size="20" />
-            </div>
-
-            <!-- Video badge -->
-            <div v-if="isVideo(photo)" class="video-indicator">
-              <Play :size="10" fill="white" />
-              <span>MOV</span>
-            </div>
-
-            <!-- Preview zoom icon button -->
-            <button 
-              class="preview-trigger-btn"
-              title="Preview photo"
-              @click.stop="openPreview(index)"
+            <span
+              v-if="isVideo(photo) || photo.isLive"
+              class="badge"
+            >
+              <Play
+                v-if="!photo.isLive"
+                :size="9"
+                fill="currentColor"
+              />
+              {{ photo.isLive ? 'LIVE' : photo.extension.slice(1).toUpperCase() }}
+            </span>
+            <button
+              type="button"
+              class="cell-preview"
+              tabindex="-1"
+              aria-label="Preview"
+              title="Preview"
+              @click.stop="previewIndex = index"
+              @dblclick.stop
             >
               <Maximize2 :size="12" />
             </button>
+            <span
+              class="tick cell-tick"
+              :class="{ on: isSelected(photo.path) }"
+            ><CheckDraw
+              :checked="isSelected(photo.path)"
+              :size="12"
+            /></span>
           </div>
-          
-          <!-- Selection overlay -->
-          <div class="selection-overlay" :class="{ active: selectedPaths.has(photo.path) }">
-            <div class="check-circle">
-              <Check :size="12" />
-            </div>
-          </div>
-
-          <!-- File info -->
-          <div class="photo-info">
-            <span class="photo-name">{{ photo.fileName }}</span>
-            <span class="photo-size">{{ formatBytes(photo.size) }}</span>
+          <div class="cell-info">
+            <span>{{ photo.fileName }}</span>
+            <small>{{ formatBytes(photo.size) }}</small>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- Upload action bar -->
-    <div class="action-bar" :class="{ visible: selectedCount > 0 }">
-      <div class="action-bar-content">
-        <div class="action-info">
-          <Upload :size="15" />
-          <span class="selected-text">{{ selectedCount }} selected</span>
-        </div>
-        <div class="action-buttons">
-          <!-- Button 1: Upload Only (Direct) -->
-          <Button
-            variant="secondary"
-            class="upload-btn upload-only-btn"
-            :disabled="isUploading || selectedCount === 0"
-            title="Upload directly to Google Photos library"
-            @click="handleUploadOnly"
-          >
-            <Cloud :size="14" class="mr-1.5" />
-            Upload Only
-          </Button>
-
-          <!-- Button 2: Upload to Album (Selection) -->
-          <Button
-            class="upload-btn upload-album-btn"
-            :disabled="isUploading || selectedCount === 0"
-            title="Choose or create an album"
-            @click="openAlbumModal"
-          >
-            <FolderPlus :size="14" class="mr-1.5" />
-            To Album...
-          </Button>
-        </div>
+    <footer
+      ref="actionBar"
+      :class="{ receiving: drag.active && !drag.settling }"
+    >
+      <div class="summary">
+        <strong><Odometer :value="selected.length" /> selected</strong>
+        <span>{{ formatBytes(selectedBytes) }}</span>
       </div>
-    </div>
-
-    <!-- Lightbox Preview Modal -->
-    <div v-if="previewPhoto" class="lightbox-overlay" @click="closePreview">
-      <div class="lightbox-dialog" @click.stop>
-        <div class="lightbox-header">
-          <div class="lightbox-title-area">
-            <span class="lightbox-filename">{{ previewPhoto.fileName }}</span>
-            <span class="lightbox-meta">
-              {{ formatBytes(previewPhoto.size) }} • {{ previewPhoto.extension.toUpperCase().replace('.', '') }}
-            </span>
-          </div>
-          <button class="lightbox-close" title="Close (Esc)" @click="closePreview">
-            <X :size="18" />
-          </button>
-        </div>
-
-        <div class="lightbox-media-container">
-          <img 
-            v-if="highResPreviews[previewPhoto.path] || previewPhoto.thumbnail || lazyThumbnails[previewPhoto.path]"
-            :src="highResPreviews[previewPhoto.path] || previewPhoto.thumbnail || lazyThumbnails[previewPhoto.path]"
-            :alt="previewPhoto.fileName"
-            class="lightbox-img"
+      <button
+        ref="albumButton"
+        v-magnetic
+        type="button"
+        class="to-album"
+        :class="{ target: drag.target === 'album' }"
+        :disabled="starting || selected.length === 0"
+        @click="albumFor = selectedPaths()"
+      >
+        <FolderPlus :size="15" />
+        To album
+      </button>
+      <span
+        ref="uploadButton"
+        class="upload-slot"
+        :class="{ target: drag.target === 'upload' }"
+      >
+        <ProgressButton
+          v-magnetic
+          class="upload"
+          :busy="starting"
+          :disabled="!starting && selected.length === 0"
+          @click="starting || uploadNow(selectedPaths())"
+        >
+          <Upload
+            v-if="!starting"
+            :size="15"
           />
-          <div v-else class="lightbox-loading">
-            <ImageIcon :size="36" class="animate-pulse text-muted-foreground/40" />
-            <span class="loading-subtext">Generating preview...</span>
-          </div>
-        </div>
+          {{ starting ? 'Starting…' : 'Upload' }}
+        </ProgressButton>
+      </span>
+    </footer>
 
-        <div class="lightbox-footer">
-          <button 
-            class="lightbox-nav-btn"
-            :disabled="previewIndex === 0"
-            title="Previous (Left Arrow)"
-            @click="prevPreview"
-          >
-            <ChevronLeft :size="20" />
-          </button>
-
-          <button 
-            class="lightbox-select-btn"
-            :class="{ active: selectedPaths.has(previewPhoto.path) }"
-            @click="togglePhoto(previewPhoto.path)"
-          >
-            <div class="check-circle-sm">
-              <Check v-if="selectedPaths.has(previewPhoto.path)" :size="12" />
-            </div>
-            <span>{{ selectedPaths.has(previewPhoto.path) ? 'Selected for Upload' : 'Click to Select' }}</span>
-          </button>
-
-          <button 
-            class="lightbox-nav-btn"
-            :disabled="previewIndex === scanResult.photos.length - 1"
-            title="Next (Right Arrow)"
-            @click="nextPreview"
-          >
-            <ChevronRight :size="20" />
-          </button>
-        </div>
+    <div
+      v-if="drag.active"
+      class="ghost"
+      :class="{ settling: drag.settling, over: drag.target !== '' }"
+      :style="{ transform: `translate(${drag.x}px, ${drag.y}px)` }"
+      aria-hidden="true"
+    >
+      <div
+        class="ghost-stack"
+        :style="{ rotate: `${drag.tilt}deg` }"
+      >
+        <PhotoThumb
+          v-for="(photo, i) in drag.photos.slice(0, 3)"
+          :key="photo.path"
+          class="ghost-photo"
+          :style="{ '--i': i }"
+          :path="photo.path"
+          alt=""
+        />
+        <span
+          v-if="drag.photos.length > 1"
+          class="ghost-count"
+        >{{ drag.photos.length.toLocaleString() }}</span>
       </div>
     </div>
 
-    <!-- Upload to Album Sheet/Modal -->
-    <div v-if="showAlbumModal" class="album-modal-overlay" @click="closeAlbumModal">
-      <div class="album-modal-card" @click.stop>
-        <div class="album-modal-header">
-          <div class="album-modal-badge">
-            <FolderPlus :size="18" />
-          </div>
-          <div class="album-modal-titles">
-            <h3 class="album-modal-title">Upload to Album</h3>
-            <p class="album-modal-subtitle">
-              Add {{ selectedCount }} item{{ selectedCount !== 1 ? 's' : '' }} to Google Photos
-            </p>
-          </div>
-          <button class="album-modal-close" @click="closeAlbumModal">
-            <X :size="16" />
-          </button>
-        </div>
+    <PhotoLightbox
+      v-if="previewIndex !== null"
+      v-model:index="previewIndex"
+      :photos="photos"
+      :is-selected="isSelected"
+      @toggle="toggle"
+      @close="previewIndex = null"
+    />
 
-        <!-- Segmented Mode Control -->
-        <div class="segmented-control">
-          <button 
-            class="segment-pill" 
-            :class="{ active: albumTab === 'new' }"
-            @click="albumTab = 'new'"
-          >
-            <Sparkles :size="13" />
-            <span>New Album</span>
-          </button>
-          <button 
-            class="segment-pill" 
-            :class="{ active: albumTab === 'existing' }"
-            @click="albumTab = 'existing'"
-          >
-            <Folder :size="13" />
-            <span>Existing</span>
-          </button>
-          <button 
-            class="segment-pill" 
-            :class="{ active: albumTab === 'auto' }"
-            @click="albumTab = 'auto'"
-          >
-            <Layers :size="13" />
-            <span>Auto by Month</span>
-          </button>
-        </div>
-
-        <!-- Tab 1: New Album -->
-        <div v-if="albumTab === 'new'" class="album-tab-content">
-          <div class="input-group">
-            <Label for="new-album-input" class="input-label">Album Title</Label>
-            <Input 
-              id="new-album-input"
-              v-model="newAlbumName"
-              placeholder="e.g. Vacation, October 2026"
-              autofocus
-              @keydown.enter="handleConfirmAlbumUpload"
-            />
-          </div>
-          
-          <div class="suggestions-row">
-            <span class="suggestions-label">Suggestions:</span>
-            <button 
-              v-for="sug in defaultSuggestions"
-              :key="sug"
-              class="sug-chip"
-              :class="{ selected: newAlbumName === sug }"
-              @click="selectSuggestion(sug)"
-            >
-              {{ sug }}
-            </button>
-          </div>
-        </div>
-
-        <!-- Tab 2: Existing Album -->
-        <div v-else-if="albumTab === 'existing'" class="album-tab-content">
-          <div class="input-group">
-            <Label for="existing-album-input" class="input-label">Existing Album Name or Key</Label>
-            <Input 
-              id="existing-album-input"
-              v-model="existingAlbumKeyOrName"
-              placeholder="Album title or AF1Qip... key"
-              autofocus
-              @keydown.enter="existingAlbumKeyOrName.trim() && handleConfirmAlbumUpload()"
-            />
-          </div>
-          <p class="tab-note">
-            Enter the exact title of an existing album, or paste its Google Photos album share key.
-          </p>
-        </div>
-
-        <!-- Tab 3: Auto by Month -->
-        <div v-else class="album-tab-content">
-          <div class="auto-album-card">
-            <div class="auto-album-icon">
-              <Layers :size="20" />
-            </div>
-            <div class="auto-album-text">
-              <h4>Automatic Folder Organization</h4>
-              <p>
-                Photos will be automatically placed into albums named after your iPhone's camera folders (e.g. <code>202609_a</code>, <code>202610_a</code>).
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <!-- Modal Footer Actions -->
-        <div class="album-modal-footer">
-          <Button variant="ghost" class="cancel-btn" @click="closeAlbumModal">
-            Cancel
-          </Button>
-          <Button 
-            class="confirm-album-btn"
-            :disabled="albumTab === 'existing' && !existingAlbumKeyOrName.trim()"
-            @click="handleConfirmAlbumUpload"
-          >
-            <Upload :size="14" class="mr-1.5" />
-            Upload to Album ({{ selectedCount }})
-          </Button>
-        </div>
-      </div>
-    </div>
+    <AlbumSheet
+      v-if="albumFor"
+      :count="albumFor.length"
+      :origin-x="albumOriginX"
+      @confirm="confirmAlbum"
+      @close="albumFor = null"
+    />
   </div>
 </template>
 
 <style scoped>
-.photo-grid-container {
+.photos {
+  position: relative;
   display: flex;
   flex-direction: column;
-  height: 100%;
   width: 100%;
+  height: 100%;
   overflow: hidden;
-  position: relative;
   user-select: none;
 }
 
-/* Header */
-.grid-header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 14px 16px 8px;
-}
+header { display: flex; align-items: center; gap: 10px; padding: 12px 14px 10px; }
+.heading { flex: 1; min-width: 0; }
+.heading h2 { color: oklch(0.96 0 0); font-size: 16px; font-weight: 700; line-height: 1.25; }
+.heading p { color: oklch(0.7 0.02 260); font-size: 11px; font-variant-numeric: tabular-nums; }
 
-.back-button {
-  display: flex;
+.back, .select-all {
+  display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  height: 34px;
   border-radius: 10px;
-  border: none;
-  background: oklch(1 0 0 / 6%);
-  color: oklch(0.8 0 0);
-  cursor: pointer;
-  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), background 150ms;
-  flex-shrink: 0;
-}
-
-.back-button:active {
-  transform: scale(0.92);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .back-button:hover {
-    background: oklch(1 0 0 / 12%);
-  }
-}
-
-.header-info {
-  flex: 1;
-  min-width: 0;
-}
-
-.grid-support-btn {
-  margin-left: auto;
-  flex-shrink: 0;
-}
-
-.header-title-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.header-title {
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  color: oklch(0.95 0 0);
-  line-height: 1.2;
-}
-
-.brand-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 1px 6px;
-  border-radius: 10px;
-  font-size: 10px;
+  color: oklch(0.88 0 0);
+  background: oklch(1 0 0 / 7%);
+  font-size: 12px;
   font-weight: 600;
-  background: oklch(0.6 0.17 162 / 15%);
-  color: oklch(0.8 0.12 162);
-  border: 1px solid oklch(0.6 0.17 162 / 25%);
-}
-
-.header-subtitle {
-  font-size: 11px;
-  color: oklch(0.6 0.02 260);
-  margin-top: 1px;
-}
-
-/* Stats */
-.stats-bar {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-  padding: 8px 16px;
-  margin: 4px 16px;
-  border-radius: 12px;
-  background: oklch(1 0 0 / 4%);
-  border: 1px solid oklch(1 0 0 / 6%);
-}
-
-.stat {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 1px;
-}
-
-.stat-value {
-  font-size: 15px;
-  font-weight: 700;
-  color: oklch(0.9 0 0);
-  font-variant-numeric: tabular-nums;
-}
-
-.stat-value.synced {
-  color: oklch(0.7 0.17 162);
-}
-
-.stat-value.unsynced {
-  color: oklch(0.78 0.16 65);
-}
-
-.stat-label {
-  font-size: 10px;
-  font-weight: 500;
-  color: oklch(0.55 0.02 260);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-
-.stat-divider {
-  width: 1px;
-  height: 22px;
-  background: oklch(1 0 0 / 8%);
-}
-
-/* Selection bar */
-.selection-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px 16px;
-}
-
-.select-all-button {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 10px;
-  border-radius: 8px;
-  border: 1px solid oklch(1 0 0 / 10%);
-  background: oklch(1 0 0 / 4%);
-  color: oklch(0.8 0 0);
-  font-size: 12px;
-  font-weight: 500;
   cursor: pointer;
-  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), background 150ms ease-out;
+  transition: background 150ms, scale 120ms;
 }
 
-.select-all-button:active {
-  transform: scale(0.95);
-}
+.back { width: 34px; }
+.select-all { gap: 7px; padding: 0 12px 0 9px; }
+.back:hover, .select-all:hover { background: oklch(1 0 0 / 13%); }
+.back:active, .select-all:active { scale: 0.95; }
 
-@media (hover: hover) and (pointer: fine) {
-  .select-all-button:hover {
-    background: oklch(1 0 0 / 8%);
-  }
-}
+.stats { padding: 0 14px 10px; }
 
-.selection-count {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.count-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 10px;
-  background: oklch(0.6 0.17 162);
-  color: white;
-  font-size: 11px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  animation: badge-pop 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-
-@keyframes badge-pop {
-  0% { transform: scale(0.5); opacity: 0; }
-  100% { transform: scale(1); opacity: 1; }
-}
-
-.count-label {
-  font-size: 12px;
-  color: oklch(0.6 0.02 260);
-}
-
-/* Photo grid scroll area */
-.photo-grid-scroll {
+/* ---- Grid ---- */
+.scroller {
   flex: 1;
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding: 0 12px;
+  min-height: 0;
+  margin: 0 12px;
+  overflow: hidden auto;
+  scrollbar-gutter: stable;
   scrollbar-width: thin;
 }
 
-.photo-grid {
+.empty { padding: 48px 20px; color: oklch(0.7 0.02 260); font-size: 13px; text-align: center; }
+
+.grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  align-content: start;
   gap: 4px;
-  padding-bottom: 84px;
+  box-sizing: border-box;
 }
 
-/* Photo cell */
-.photo-cell {
+.cell {
   position: relative;
-  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
   overflow: hidden;
+  border-radius: 10px;
+  background: oklch(0.17 0.01 260);
   cursor: pointer;
-  animation: cell-enter 0.35s cubic-bezier(0.34, 1.56, 0.64, 1) var(--enter-delay, 0ms) both;
-  transition: transform 140ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  contain: strict;
+  transition: scale 200ms cubic-bezier(0.16, 1, 0.3, 1), opacity 200ms;
 }
 
-.photo-cell:active {
-  transform: scale(0.95);
+.cell:active { scale: 0.96; }
+.cell:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.cell.lifted { opacity: 0.35; scale: 0.94; }
+
+.cell::after {
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--primary);
+  border-radius: inherit;
+  opacity: 0;
+  content: '';
+  pointer-events: none;
+  transition: opacity 150ms;
 }
 
-@keyframes cell-enter {
-  from {
-    opacity: 0;
-    transform: scale(0.88);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
+.cell.selected::after { opacity: 1; }
+.cell-photo { position: relative; flex: 1; min-height: 0; }
 
-.photo-cell.selected {
-  outline: 2px solid oklch(0.6 0.17 162);
-  outline-offset: -2px;
-  border-radius: 8px;
-}
-
-.photo-thumbnail {
-  aspect-ratio: 1;
-  background: oklch(0.18 0.01 260);
-  overflow: hidden;
-  position: relative;
-}
-
-.photo-thumbnail img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.photo-placeholder {
-  width: 100%;
-  height: 100%;
+.cell-info {
   display: flex;
   align-items: center;
-  justify-content: center;
-  color: oklch(0.4 0.02 260);
-  background: linear-gradient(135deg, oklch(0.16 0.01 260), oklch(0.2 0.01 260));
+  justify-content: space-between;
+  gap: 6px;
+  height: 32px;
+  padding: 0 8px;
 }
 
-.video-indicator {
+.cell-info span {
+  overflow: hidden;
+  color: oklch(0.86 0 0);
+  font-size: 10px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cell-info small { flex-shrink: 0; color: oklch(0.63 0.02 260); font-size: 9px; }
+
+.tick {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 2px solid oklch(1 0 0 / 45%);
+  border-radius: 50%;
+  color: oklch(0.2 0.03 162);
+  transition: background 160ms, border-color 160ms;
+}
+
+.tick.on { border-color: var(--primary); background: var(--primary); }
+
+.cell-tick {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 21px;
+  height: 21px;
+  background: oklch(0 0 0 / 35%);
+}
+
+.badge {
   position: absolute;
   bottom: 5px;
   left: 5px;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 3px;
   padding: 2px 5px;
-  border-radius: 4px;
-  background: oklch(0 0 0 / 65%);
-  backdrop-filter: blur(4px);
+  border-radius: 5px;
   color: white;
+  background: oklch(0 0 0 / 62%);
   font-size: 9px;
   font-weight: 700;
-  letter-spacing: 0.02em;
 }
 
-.preview-trigger-btn {
+.cell-preview {
   position: absolute;
-  top: 5px;
-  left: 5px;
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  border: none;
-  background: oklch(0 0 0 / 40%);
-  backdrop-filter: blur(4px);
-  color: oklch(0.85 0 0);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 150ms, transform 100ms;
-}
-
-.preview-trigger-btn:active {
-  transform: scale(0.9);
-}
-
-.photo-cell:hover .preview-trigger-btn {
-  opacity: 1;
-}
-
-/* Selection overlay */
-.selection-overlay {
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  pointer-events: none;
-}
-
-.check-circle {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: 2px solid oklch(1 0 0 / 50%);
-  background: oklch(0 0 0 / 30%);
-  backdrop-filter: blur(4px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: transparent;
-  transition: all 180ms cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-
-.selection-overlay.active .check-circle {
-  background: oklch(0.6 0.17 162);
-  border-color: oklch(0.6 0.17 162);
+  top: 6px;
+  left: 6px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
   color: white;
-  transform: scale(1.05);
-}
-
-/* Photo info */
-.photo-info {
-  padding: 4px 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  background: oklch(0.14 0.01 260);
-}
-
-.photo-name {
-  font-size: 10px;
-  font-weight: 500;
-  color: oklch(0.85 0 0);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.photo-size {
-  font-size: 9px;
-  color: oklch(0.5 0.02 260);
-  font-variant-numeric: tabular-nums;
-}
-
-/* Action bar */
-.action-bar {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  transform: translateY(100%);
+  background: oklch(0 0 0 / 55%);
   opacity: 0;
-  transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1),
-              opacity 0.25s ease-out;
-  pointer-events: none;
-  z-index: 20;
-}
-
-.action-bar.visible {
-  transform: translateY(0);
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.action-bar-content {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 14px;
-  background: linear-gradient(
-    to top,
-    oklch(0.12 0.01 260) 0%,
-    oklch(0.12 0.01 260 / 96%) 70%,
-    oklch(0.12 0.01 260 / 0%) 100%
-  );
-  padding-top: 26px;
-  gap: 8px;
-}
-
-.action-info {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 500;
-  color: oklch(0.75 0 0);
-  white-space: nowrap;
-}
-
-.selected-text {
-  font-variant-numeric: tabular-nums;
-}
-
-.action-buttons {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.upload-btn {
   cursor: pointer;
-  font-weight: 600 !important;
-  font-size: 12px !important;
-  height: 34px !important;
-  padding: 0 12px !important;
-  border-radius: 9px !important;
-  letter-spacing: -0.01em;
-  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1) !important;
+  transition: opacity 150ms;
 }
 
-.upload-btn:active {
-  transform: scale(0.95);
-}
+.cell:is(:hover, :focus-visible) .cell-preview { opacity: 1; }
 
-.upload-only-btn {
-  background: oklch(1 0 0 / 10%) !important;
-  color: oklch(0.9 0 0) !important;
-  border: 1px solid oklch(1 0 0 / 12%) !important;
-}
-
-.upload-album-btn {
-  background: oklch(0.6 0.17 162) !important;
-  color: white !important;
-}
-
-/* Lightbox Modal */
-.lightbox-overlay {
-  position: absolute;
-  inset: 0;
-  background: oklch(0 0 0 / 85%);
-  backdrop-filter: blur(16px) saturate(180%);
-  z-index: 50;
+/* ---- Actions ---- */
+footer {
   display: flex;
   align-items: center;
-  justify-content: center;
-  padding: 12px;
-  animation: fade-enter 0.2s ease-out;
+  gap: 8px;
+  padding: 12px 14px 14px;
+  border-top: 1px solid oklch(1 0 0 / 8%);
+  background: oklch(0.16 0.008 265);
 }
 
-.lightbox-dialog {
+.summary {
   display: flex;
-  flex-direction: column;
-  width: 100%;
-  max-width: 440px;
-  height: 90%;
-  max-height: 560px;
-  background: oklch(0.16 0.01 260);
-  border: 1px solid oklch(1 0 0 / 10%);
-  border-radius: 16px;
-  overflow: hidden;
-  box-shadow: 0 20px 40px oklch(0 0 0 / 60%);
-}
-
-.lightbox-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 14px;
-  border-bottom: 1px solid oklch(1 0 0 / 8%);
-}
-
-.lightbox-title-area {
-  display: flex;
+  flex: 1;
   flex-direction: column;
   min-width: 0;
+  color: oklch(0.7 0.02 260);
+  font-size: 11px;
 }
 
-.lightbox-filename {
+.summary strong {
+  display: inline-flex;
+  gap: 0.3em;
+  color: oklch(0.93 0 0);
   font-size: 13px;
   font-weight: 600;
-  color: oklch(0.95 0 0);
+  line-height: 1.2;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
-.lightbox-meta {
-  font-size: 11px;
-  color: oklch(0.55 0.02 260);
-}
-
-.lightbox-close {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  border: none;
-  background: oklch(1 0 0 / 8%);
-  color: oklch(0.8 0 0);
-  cursor: pointer;
-  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), background 150ms;
-}
-
-.lightbox-close:active {
-  transform: scale(0.92);
-}
-
-.lightbox-close:hover {
-  background: oklch(1 0 0 / 14%);
-}
-
-.lightbox-media-container {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: oklch(0.1 0.01 260);
-  overflow: hidden;
-  padding: 8px;
-}
-
-.lightbox-img {
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
-  border-radius: 8px;
-}
-
-.lightbox-loading {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-}
-
-.loading-subtext {
-  font-size: 11px;
-  color: oklch(0.55 0.02 260);
-}
-
-.lightbox-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 14px;
-  border-top: 1px solid oklch(1 0 0 / 8%);
-  background: oklch(0.14 0.01 260);
-}
-
-.lightbox-nav-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  border: 1px solid oklch(1 0 0 / 10%);
-  background: oklch(1 0 0 / 5%);
-  color: oklch(0.85 0 0);
-  cursor: pointer;
-  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.lightbox-nav-btn:active {
-  transform: scale(0.92);
-}
-
-.lightbox-nav-btn:disabled {
-  opacity: 0.3;
-  cursor: not-allowed;
-}
-
-.lightbox-select-btn {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 14px;
-  border-radius: 20px;
-  border: 1px solid oklch(1 0 0 / 15%);
-  background: oklch(1 0 0 / 6%);
-  color: oklch(0.8 0 0);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 150ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.lightbox-select-btn:active {
-  transform: scale(0.96);
-}
-
-.lightbox-select-btn.active {
-  background: oklch(0.6 0.17 162 / 20%);
-  border-color: oklch(0.6 0.17 162);
-  color: oklch(0.9 0.1 162);
-}
-
-.check-circle-sm {
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  border: 1.5px solid currentColor;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-/* Album Selection Modal Sheet */
-.album-modal-overlay {
-  position: absolute;
-  inset: 0;
-  background: oklch(0 0 0 / 70%);
-  backdrop-filter: blur(12px) saturate(180%);
-  z-index: 60;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  animation: fade-enter 0.2s ease-out;
-}
-
-.album-modal-card {
-  width: 100%;
-  background: oklch(0.18 0.01 260);
-  border-top: 1px solid oklch(1 0 0 / 12%);
-  border-radius: 20px 20px 0 0;
-  padding: 18px 18px 24px;
-  box-shadow: 0 -10px 30px oklch(0 0 0 / 50%);
-  animation: slide-up 0.28s cubic-bezier(0.16, 1, 0.3, 1);
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-@keyframes slide-up {
-  from { transform: translateY(100%); }
-  to { transform: translateY(0); }
-}
-
-@keyframes fade-enter {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-.album-modal-header {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.album-modal-badge {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  background: oklch(0.6 0.17 162 / 15%);
-  color: oklch(0.7 0.17 162);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.album-modal-titles {
-  flex: 1;
-  min-width: 0;
-}
-
-.album-modal-title {
-  font-size: 15px;
-  font-weight: 700;
-  color: oklch(0.95 0 0);
-  letter-spacing: -0.01em;
-}
-
-.album-modal-subtitle {
-  font-size: 12px;
-  color: oklch(0.6 0.02 260);
-}
-
-.album-modal-close {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  border: none;
-  background: oklch(1 0 0 / 6%);
-  color: oklch(0.7 0 0);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.album-modal-close:active {
-  transform: scale(0.92);
-}
-
-/* Segmented Control */
-.segmented-control {
-  display: flex;
-  background: oklch(0.13 0.01 260);
-  padding: 3px;
-  border-radius: 10px;
-  gap: 2px;
-}
-
-.segment-pill {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  padding: 6px 8px;
-  border-radius: 7px;
-  border: none;
-  background: transparent;
-  color: oklch(0.65 0 0);
-  font-size: 11px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 150ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.segment-pill.active {
-  background: oklch(0.24 0.01 260);
-  color: oklch(0.95 0 0);
-  font-weight: 600;
-  box-shadow: 0 1px 4px oklch(0 0 0 / 30%);
-}
-
-.album-tab-content {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-height: 80px;
-}
-
-.input-group {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.input-label {
-  font-size: 11px;
-  font-weight: 500;
-  color: oklch(0.7 0 0);
-}
-
-.suggestions-row {
-  display: flex;
+.to-album {
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
-}
-
-.suggestions-label {
-  font-size: 11px;
-  color: oklch(0.5 0.02 260);
-}
-
-.sug-chip {
-  padding: 3px 8px;
-  border-radius: 12px;
-  border: 1px solid oklch(1 0 0 / 12%);
-  background: oklch(1 0 0 / 5%);
-  color: oklch(0.8 0 0);
-  font-size: 11px;
-  cursor: pointer;
-  transition: all 120ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.sug-chip:hover {
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 11px;
+  color: oklch(0.92 0 0);
   background: oklch(1 0 0 / 10%);
-}
-
-.sug-chip.selected {
-  background: oklch(0.6 0.17 162 / 20%);
-  border-color: oklch(0.6 0.17 162);
-  color: oklch(0.9 0.1 162);
-}
-
-.tab-note {
-  font-size: 11px;
-  color: oklch(0.55 0.02 260);
-  line-height: 1.4;
-}
-
-.auto-album-card {
-  display: flex;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: oklch(1 0 0 / 4%);
-  border: 1px solid oklch(1 0 0 / 8%);
-}
-
-.auto-album-icon {
-  color: oklch(0.7 0.17 162);
-  margin-top: 2px;
-}
-
-.auto-album-text h4 {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
-  color: oklch(0.9 0 0);
-  margin-bottom: 2px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 150ms, scale 200ms, translate 250ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.auto-album-text p {
+.to-album:hover { background: oklch(1 0 0 / 16%); }
+.to-album:active { scale: 0.96; }
+.to-album:disabled { opacity: 0.45; pointer-events: none; }
+.upload-slot { transition: scale 200ms; }
+.upload { height: 38px; min-width: 104px; border-radius: 11px; font-size: 13px; }
+
+/* While a photo is being dragged, both buttons show that they accept it. */
+.receiving .to-album, .receiving .upload { outline: 2px dashed color-mix(in oklab, var(--primary) 70%, transparent); outline-offset: 3px; }
+.to-album.target, .upload-slot.target { scale: 1.08; }
+
+/* ---- Lifted photo ---- */
+.ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 40;
+  pointer-events: none;
+}
+
+.ghost.settling { transition: transform 260ms cubic-bezier(0.16, 1, 0.3, 1); }
+
+.ghost-stack {
+  position: relative;
+  width: 92px;
+  height: 92px;
+  margin: -46px 0 0 -46px;
+  transition: rotate 200ms ease-out, scale 200ms cubic-bezier(0.3, 1.3, 0.5, 1);
+  animation: ghost-lift 220ms cubic-bezier(0.3, 1.3, 0.5, 1);
+}
+
+.ghost.over .ghost-stack { scale: 0.62; }
+@keyframes ghost-lift { from { scale: 0.7; opacity: 0; } }
+
+.ghost-photo {
+  position: absolute !important;
+  inset: 0;
+  z-index: calc(3 - var(--i));
+  border-radius: 12px;
+  box-shadow: 0 14px 30px oklch(0 0 0 / 55%);
+  transform: rotate(calc(var(--i) * 7deg)) translate(calc(var(--i) * 6px), calc(var(--i) * 3px));
+}
+
+.ghost-count {
+  position: absolute;
+  top: -9px;
+  right: -9px;
+  z-index: 4;
+  min-width: 24px;
+  padding: 3px 7px;
+  border-radius: 12px;
+  color: var(--primary-foreground);
+  background: var(--primary);
   font-size: 11px;
-  color: oklch(0.55 0.02 260);
-  line-height: 1.35;
+  font-weight: 700;
+  text-align: center;
 }
 
-.auto-album-text code {
-  background: oklch(1 0 0 / 8%);
-  padding: 1px 4px;
-  border-radius: 4px;
-  font-family: monospace;
-}
-
-/* Modal Footer */
-.album-modal-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding-top: 4px;
-}
-
-.cancel-btn {
-  font-size: 12px !important;
-  color: oklch(0.7 0 0) !important;
-}
-
-.confirm-album-btn {
-  background: oklch(0.6 0.17 162) !important;
-  color: white !important;
-  font-size: 12px !important;
-  font-weight: 600 !important;
-  border-radius: 8px !important;
-  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1) !important;
-}
-
-.confirm-album-btn:active {
-  transform: scale(0.96);
-}
+.back:focus-visible, .select-all:focus-visible, .to-album:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 </style>

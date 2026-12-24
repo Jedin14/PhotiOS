@@ -18,13 +18,14 @@ function configure() {
         "albumError": $$createType3,
         "albumProgress": $$createType2,
         "files-dropped": $$createType4,
-        "iphone-connected": $$createType5,
-        "iphone-scan-complete": $$createType6,
-        "iphone-scan-progress": $$createType7,
-        "startIPhoneUpload": $$createType8,
-        "startUpload": $$createType8,
-        "uploadStart": $$createType9,
-        "uploadWarning": $$createType10,
+        "phone-scan-complete": $$createType5,
+        "phone-scan-progress": $$createType6,
+        "phone-upload-problem": $$createType7,
+        "phones-changed": $$createType8,
+        "startPhoneUpload": $$createType9,
+        "startUpload": $$createType9,
+        "uploadStart": $$createType10,
+        "uploadWarning": $$createType11,
     }));
 }
 
@@ -34,11 +35,12 @@ const $$createType1 = core$0.ThreadStatus.createFrom;
 const $$createType2 = core$0.AlbumStatus.createFrom;
 const $$createType3 = core$0.AlbumError.createFrom;
 const $$createType4 = core$0.FilesDroppedEvent.createFrom;
-const $$createType5 = core$0.IPhoneStatus.createFrom;
-const $$createType6 = core$0.IPhoneScanResult.createFrom;
-const $$createType7 = core$0.IPhoneScanProgress.createFrom;
-const $$createType8 = core$0.StartUploadEvent.createFrom;
-const $$createType9 = core$0.UploadBatchStart.createFrom;
-const $$createType10 = core$0.PreflightWarning.createFrom;
+const $$createType5 = core$0.PhoneScanResult.createFrom;
+const $$createType6 = core$0.PhoneScanProgress.createFrom;
+const $$createType7 = core$0.PhoneUploadProblem.createFrom;
+const $$createType8 = core$0.PhoneState.createFrom;
+const $$createType9 = core$0.StartUploadEvent.createFrom;
+const $$createType10 = core$0.UploadBatchStart.createFrom;
+const $$createType11 = core$0.PreflightWarning.createFrom;
 
 configure();

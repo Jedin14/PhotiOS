@@ -40,30 +40,28 @@ func runGUI() {
 
 	configManager := &core.ConfigManager{}
 
-	// Create iPhone service with event emitter (will be set after app is created)
-	var iphoneService *core.IPhoneService
+	// Created before the app so that the asset server can use it, and given the
+	// app's event emitter as soon as there is one.
+	var wailsApp *application.App
+	iphoneService := core.NewIPhoneService(configManager, func(name string, data any) {
+		wailsApp.Event.Emit(name, data)
+	})
 
-	wailsApp := application.New(application.Options{
+	wailsApp = application.New(application.Options{
 		Name:        "com.photios.app",
 		Description: "PhotiOS (Google Photos for iOS) - Unlimited Storage",
 		Services: []application.Service{
 			application.NewService(configManager),
+			application.NewService(iphoneService),
 		},
 		Assets: application.AssetOptions{
-			Handler: application.BundledAssetFileServer(assets),
+			Handler:    application.BundledAssetFileServer(assets),
+			Middleware: iphoneService.MediaMiddleware,
 		},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
 	})
-
-	// Initialize iPhone service with event emitter
-	iphoneService = core.NewIPhoneService(configManager, wailsApp.Logger, func(name string, data interface{}) {
-		wailsApp.Event.Emit(name, data)
-	})
-
-	// Register iPhone service with Wails
-	wailsApp.RegisterService(application.NewService(iphoneService))
 
 	window := wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:               title,
@@ -84,37 +82,28 @@ func runGUI() {
 
 	uploadManager := core.NewUploadManager(gui.NewWailsReporter(wailsApp), wailsApp.Logger)
 
-	// Start iPhone detection
-	iphoneService.StartDetection()
+	// Watch for phones being plugged in
+	iphoneService.StartDetection(wailsApp.Logger)
 
 	// Listen for upload cancel event
 	wailsApp.Event.On("uploadCancel", func(e *application.CustomEvent) {
 		uploadManager.Cancel()
 	})
 
-	// Listen for iPhone scan request
-	wailsApp.Event.On("iphone-scan-request", func(e *application.CustomEvent) {
-		wailsApp.Logger.Info("iPhone scan requested")
-		if err := iphoneService.ScanPhotos(); err != nil {
-			wailsApp.Logger.Error("Failed to start iPhone scan", "error", err)
+	// Listen for phone upload request
+	wailsApp.Event.On("startPhoneUpload", func(e *application.CustomEvent) {
+		data, ok := e.Data.(core.StartUploadEvent)
+		if !ok {
+			wailsApp.Logger.Error("startPhoneUpload: unexpected data type", "type", fmt.Sprintf("%T", e.Data))
+			return
 		}
-	})
-
-	// Listen for iPhone scan cancel
-	wailsApp.Event.On("iphone-scan-cancel", func(e *application.CustomEvent) {
-		iphoneService.CancelScan()
-	})
-
-	// Listen for iPhone upload request
-	wailsApp.Event.On("startIPhoneUpload", func(e *application.CustomEvent) {
-		var paths []string
-		if data, ok := e.Data.(core.StartUploadEvent); ok && len(data.Files) > 0 {
-			paths = iphoneService.GetSelectedPhotoPaths(data.Files)
-		} else {
-			paths = iphoneService.GetUnsyncedPhotoPaths()
+		paths, missing := iphoneService.UploadPaths(data.Files)
+		start := len(paths) > 0 && !uploadManager.IsRunning()
+		wailsApp.Logger.Info("Starting phone upload", "fileCount", len(paths), "missing", missing, "start", start)
+		if !start || missing > 0 {
+			wailsApp.Event.Emit("phone-upload-problem", core.PhoneUploadProblem{Started: start, Missing: missing})
 		}
-		wailsApp.Logger.Info("Starting iPhone upload", "fileCount", len(paths))
-		if len(paths) > 0 {
+		if start {
 			uploadManager.Upload(paths, configManager.SessionUploadOptions())
 		}
 	})

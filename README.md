@@ -1,28 +1,60 @@
-# PhotiOS (Google Photos for iOS) — Unlimited Storage
+# PhotiOS
 
-![demo](readme_assets/app_demo.webp)
+Back up your iPhone or Android phone to Google Photos from your PC. Plug in the phone, see what is not backed up yet, and upload it in original quality.
 
-Desktop Client for Google Photos with automatic iPhone USB detection, Apple Live Photos pairing, and 0-quota unlimited original quality backup.
+![PhotiOS showing connected phones, a scan, the photo grid and the preview](readme_assets/app_demo.webp)
 
-> *Open Source notice*: PhotiOS is based on and extends the open-source [gotohp](https://github.com/xob0t/gotohp) engine under the MIT License.
+## Download
 
-- **Apple iPhone USB Auto-Detection**: Automatically detects your connected iPhone, scans for unsynced photos & videos, and stages them for upload
-- **Native HEIC & MOV Previews**: High-performance thumbnail generation and full lightbox preview for Apple media
-- **Album Organization**: Upload directly or organize into New Albums, Existing Albums, or Auto-Monthly albums
-- **Apple Live Photos**: Pairs `.HEIC` + `.MOV` files into native Google Photos Live Photos
-- **Unlimited uploads**: Spoofs original Pixel XL to upload in full Original Quality with 0 bytes Google Drive quota used (can be toggled)
-- **Emil Kowalski-inspired UX**: Tactile micro-interactions, smooth cubic-bezier easing, and glassmorphic aesthetics
-- Drag-and-drop file upload interface
-- Credential management
-- Real-time upload progress tracking
-- Configurable upload threads
-- Individual files or directories uploads, with optional recursive scanning
-- Skips files already present in your account
-- Configurable, persistent upload settings
+**[Download PhotiOS](https://github.com/Jedin14/PhotiOS/releases/latest)**. For Windows, choose `gotohp-x64.exe`, which is named after the engine PhotiOS is built on. There is nothing to install: just run it.
 
-> 📖 **Full Documentation**: See [USER_GUIDE.md](USER_GUIDE.md) for step-by-step setup, album selection guide, and zero-quota details.
+The app is not signed, so Windows may show a warning the first time. Click **More info**, then **Run anyway**.
 
-## [Download](https://github.com/xob0t/gotohp/releases/latest)
+| | Windows | macOS and Linux |
+|---|---|---|
+| iPhone and Android detection over USB | Yes | No |
+| Memory cards and cameras that show up as a drive | Yes | Yes |
+| Uploading files and folders | Yes | Yes |
+| Command line | Yes | Yes |
+
+## Get started
+
+1. Open PhotiOS and [connect your Google account](#sign-in).
+2. Plug in your phone and unlock it.
+   - **iPhone**: tap **Trust**.
+   - **Android**: open the USB notification and choose **File transfer**.
+3. Click **Scan**. New photos appear while the scan runs, so you can start right away.
+4. Pick the photos you want and click **Upload** or **To album**.
+
+The first scan reads every photo once and can take a while. Later scans only read what is new. See the [user guide](USER_GUIDE.md) for tips on making it faster, albums, settings and troubleshooting.
+
+## Features
+
+**Phones**
+- Finds iPhones, Android phones and memory cards when they are plugged in, several at a time
+- Shows only photos and videos that are not in your Google Photos library yet
+- Reads newest photos first and large videos last, with speed and time left
+- Never changes anything on the phone: access is read-only
+
+**Uploading**
+- Original quality, or Storage Saver if you prefer
+- To a new album, an existing one, or one album per folder on the phone
+- Apple Live Photos can be uploaded as one item, photo and video together
+- Skips files that are already in your account
+- Drag and drop files and folders, with optional scanning of subfolders
+- Several Google accounts
+
+**Interface**
+- Thumbnails and full-screen preview, including HEIC and video
+- Drag photos onto a button to upload just those
+- Stays smooth with tens of thousands of photos
+
+### Storage quota
+
+By default, PhotiOS identifies itself to Google as an original Pixel XL, whose uploads do not count against your storage. You can turn this off in **Settings** so that uploads use your normal quota.
+
+> [!WARNING]
+> PhotiOS is unofficial and not affiliated with Google. It uses Google Photos in ways Google does not support, which may go against its terms of service, and it could stop working at any time. Use it at your own risk, and do not let it be the only copy of your photos.
 
 ## CLI usage
 
@@ -40,17 +72,17 @@ The CLI shares the config file with the GUI, but reads only the stored credentia
 
 Run `gotohp-cli help` or `gotohp-cli upload --help` for all commands and options.
 
-The GUI binary runs the same CLI when given a command, e.g. `gotohp upload ...`.
+The app itself runs the same CLI when given a command, e.g. `gotohp-x64.exe upload ...`.
 
 ## Sign in
 
 ### Option 1 - Embedded setup
 
-1. Open gotohp and click **Add Google account**.
+1. Open PhotiOS and click **Add Google account**.
 2. Click **Open Google sign-in** and sign in with the account you want to add.
 3. Sign in on the Google Embedded Setup page and click **I agree**. The page may keep loading forever; this is expected.
 4. Open the browser developer tools. Under Application or Storage, open Cookies for `accounts.google.com`.
-5. Copy only the value of the `oauth_token` cookie and paste it into gotohp.
+5. Copy only the value of the `oauth_token` cookie and paste it into PhotiOS.
 6. Click **Connect account**.
 
 From the CLI, open the same page yourself and run `gotohp-cli creds add "<oauth_token value>"`.
@@ -109,8 +141,8 @@ From the CLI, open the same page yourself and run `gotohp-cli creds add "<oauth_
 5. Open Google Photos app and login with your account.
 6. A single request should appear.  
    Copy request body as text.
-7. Add that credential string in gotohp.
-8. If gotohp asks for a token binding key, keep the rooted device connected and click `Read from ADB`. gotohp will read the account's `lstBindingKeyAlias` from Android AccountManager and save it into the credential.
+7. Add that credential string in PhotiOS.
+8. If PhotiOS asks for a token binding key, keep the rooted device connected and click `Read from ADB`. PhotiOS will read the account's `lstBindingKeyAlias` from Android AccountManager and save it into the credential.
 
 #### Troubleshooting
 
@@ -126,20 +158,21 @@ From the CLI, open the same page yourself and run `gotohp-cli creds add "<oauth_
 
 ## Build
 
-Follow official wails3 guide
-[https://v3.wails.io/getting-started/installation/](https://v3.wails.io/getting-started/installation/)
+You need Go, Node.js and the Wails 3 CLI. Follow the [Wails installation guide](https://v3.wails.io/getting-started/installation/), then run this in the project folder:
 
-## Support the Project
+```shell
+wails3 build
+```
 
-If PhotiOS saves you storage space and time, consider supporting development:
+The app is written to the `bin` folder. Run the tests with `go test ./core ./internal/cli`.
+
+## Support the project
+
+If PhotiOS is useful to you, you can support its development:
 
 [![Support via PayPal](https://img.shields.io/badge/Donate-PayPal-00457C?style=for-the-badge&logo=paypal&logoColor=white)](https://paypal.me/jedinmathew)
 
-* PayPal: **[paypal.me/jedinmathew](https://paypal.me/jedinmathew)**
-
----
-
-## License & Attribution
+## License and attribution
 
 PhotiOS is licensed under the [MIT License](LICENSE).  
 PhotiOS incorporates, builds upon, and extends the open-source [gotohp](https://github.com/xob0t/gotohp) project by [xob0t](https://github.com/xob0t), used under the terms of the MIT License. Special thanks to the gotohp contributors.

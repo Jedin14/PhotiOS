@@ -205,9 +205,68 @@
 .drop-zone.file-drop-target-active {
   border-color: oklch(0.696 0.17 162.48) !important;
   background-color: oklch(0.696 0.17 162.48 / 10%);
+  scale: 1.02;
+  box-shadow: 0 12px 30px oklch(0 0 0 / 35%);
 }
 
 .drop-zone.file-drop-target-active h2,
 .drop-zone.file-drop-target-active p {
   color: oklch(0.985 0 0) !important;
+}
+
+/* ---- Effects shared by several components ---- */
+
+/* Load in sequence: set --i to the item's position. */
+.seq {
+  animation: seq-in 420ms cubic-bezier(0.16, 1, 0.3, 1) calc(var(--i, 0) * 38ms) backwards;
+}
+
+@keyframes seq-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.97);
+  }
+}
+
+/* v-magnetic: spring back when the pointer leaves. */
+.fx-magnetic {
+  transition-property: translate, scale, background-color, color, opacity, border-radius, box-shadow;
+  transition-duration: 250ms;
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Toggle squash: the thumb stretches as it travels and settles on arrival.
+   Two identical animations, so that switching between them restarts it. */
+[data-slot="switch-thumb"] {
+  transition: translate 260ms cubic-bezier(0.3, 1.3, 0.5, 1);
+}
+
+[data-slot="switch"]:active [data-slot="switch-thumb"] {
+  scale: 1.12 0.9;
+}
+
+[data-slot="switch"]:focus [data-slot="switch-thumb"][data-state="checked"] {
+  animation: squash-on 340ms ease-out;
+}
+
+[data-slot="switch"]:focus [data-slot="switch-thumb"][data-state="unchecked"] {
+  animation: squash-off 340ms ease-out;
+}
+
+@keyframes squash-on {
+  35% { scale: 1.4 0.74; }
+  70% { scale: 0.9 1.08; }
+}
+
+@keyframes squash-off {
+  35% { scale: 1.4 0.74; }
+  70% { scale: 0.9 1.08; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .seq,
+  [data-slot="switch-thumb"] {
+    animation: none !important;
+    transition: none;
+  }
 }

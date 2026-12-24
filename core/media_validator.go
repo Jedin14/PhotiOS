@@ -2,14 +2,10 @@ package core
 
 import (
 	"bytes"
-	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
-	"sync"
+	"strings"
 )
-
-var syncCacheMu sync.Mutex
 
 // IsValidMediaFile checks whether a file on disk exists, is non-empty (>1024 bytes),
 // and begins with recognized image/video container/codec magic bytes.
@@ -28,7 +24,20 @@ func IsValidMediaFile(filePath string) bool {
 
 	header := make([]byte, 16)
 	n, err := f.Read(header)
-	if err != nil || n < 8 {
+	if err != nil {
+		return false
+	}
+	return hasMediaSignature(header[:n], filePath)
+}
+
+// isValidMedia is IsValidMediaFile for a file that is still in memory.
+func isValidMedia(data []byte, fileName string) bool {
+	return len(data) >= 1024 && hasMediaSignature(data[:16], fileName)
+}
+
+func hasMediaSignature(header []byte, filePath string) bool {
+	n := len(header)
+	if n < 8 {
 		return false
 	}
 
@@ -65,47 +74,35 @@ func IsValidMediaFile(filePath string) bool {
 		return true
 	}
 
+	return hasOtherMediaSignature(header[:n], strings.ToLower(filepath.Ext(filePath)))
+}
+
+// hasOtherMediaSignature recognizes the less common formats Google Photos takes.
+func hasOtherMediaSignature(header []byte, ext string) bool {
+	for _, signature := range [][]byte{
+		{0x1A, 0x45, 0xDF, 0xA3},       // MKV, WebM
+		{0x30, 0x26, 0xB2, 0x75},       // WMV, ASF
+		{0x00, 0x00, 0x01, 0xBA},       // MPEG program stream
+		{0x00, 0x00, 0x01, 0xB3},       // MPEG video
+		{0x00, 0x00, 0x01, 0x00},       // ICO
+		{'I', 'I', 'R', 'O'},           // ORF
+		{'I', 'I', 'R', 'S'},           // ORF
+		{'I', 'I', 'U', 0x00},          // RW2
+		{'F', 'U', 'J', 'I', 'F', 'I'}, // RAF
+	} {
+		if bytes.HasPrefix(header, signature) {
+			return true
+		}
+	}
+	if bytes.HasPrefix(header, []byte("RIFF")) && len(header) >= 12 && string(header[8:11]) == "AVI" {
+		return true
+	}
+	// These signatures are too short to trust without a matching extension.
+	switch ext {
+	case ".bmp":
+		return bytes.HasPrefix(header, []byte("BM"))
+	case ".ts", ".m2t", ".m2ts", ".mts", ".tod", ".mod":
+		return header[0] == 0x47 || header[4] == 0x47
+	}
 	return false
-}
-
-// AddHashToSyncCache persists a known synced SHA-1 hash to the local sync cache.
-func AddHashToSyncCache(sha1Hash []byte) {
-	if len(sha1Hash) == 0 {
-		return
-	}
-	syncCacheMu.Lock()
-	defer syncCacheMu.Unlock()
-
-	cache := loadSyncCache()
-	hashKey := fmt.Sprintf("%x", sha1Hash)
-	cache[hashKey] = true
-	saveSyncCache(cache)
-}
-
-// loadSyncCache loads known synced SHA1 hashes.
-func loadSyncCache() map[string]bool {
-	cache := make(map[string]bool)
-	cacheFile := getSyncCacheFilePath()
-	data, err := os.ReadFile(cacheFile)
-	if err == nil {
-		_ = json.Unmarshal(data, &cache)
-	}
-	return cache
-}
-
-// saveSyncCache persists known synced SHA1 hashes.
-func saveSyncCache(cache map[string]bool) {
-	cacheFile := getSyncCacheFilePath()
-	data, err := json.Marshal(cache)
-	if err == nil {
-		_ = os.WriteFile(cacheFile, data, 0o644)
-	}
-}
-
-func getSyncCacheFilePath() string {
-	dir := os.Getenv("LOCALAPPDATA")
-	if dir == "" {
-		dir = os.TempDir()
-	}
-	return filepath.Join(dir, "gotohp", "iphone_synced.json")
 }

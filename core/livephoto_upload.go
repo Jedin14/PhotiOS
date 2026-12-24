@@ -16,6 +16,14 @@ type livePhotoUploadAPI interface {
 	ReconcileLivePhoto(input LivePhotoReconcileRequest) (string, error)
 }
 
+// syncAccount names the account an upload client belongs to, for the sync cache.
+func syncAccount(api livePhotoUploadAPI) string {
+	if client, ok := api.(*Api); ok {
+		return client.account
+	}
+	return ""
+}
+
 type LivePhotoUploadOptions struct {
 	Policy                     LivePhotoCommitPolicy
 	DeleteFromHost             bool
@@ -80,7 +88,7 @@ func uploadLivePhotoWithCallback(
 		return "", false, fmt.Errorf("check Live Photo video deduplication: %w", videoCheckErr)
 	}
 	if photoRemoteKey != "" {
-		AddHashToSyncCache(photoSHA1)
+		AddHashToSyncCache(syncAccount(api), photoSHA1)
 		if options.UpdateExistingPhotosToLive {
 			reporter.TotalBytesDelta(-photoInfo.Size())
 			mediaKey, err := reconcileExistingLivePhoto(
@@ -111,7 +119,7 @@ func uploadLivePhotoWithCallback(
 	// The VideoOriginal direction has not been recovered. A standalone remote MOV
 	// must not be combined with a newly uploaded still using the Phodeo request.
 	if videoRemoteKey != "" {
-		AddHashToSyncCache(videoSHA1)
+		AddHashToSyncCache(syncAccount(api), videoSHA1)
 		reporter.TotalBytesDelta(-totalBytes)
 		reporter.ThreadStatus(ThreadStatus{
 			WorkerID: workerID,
@@ -160,8 +168,8 @@ func uploadLivePhotoWithCallback(
 	if err != nil {
 		// If commit rejected due to duplicate or empty media key, check if already in library
 		if existingKey, checkErr := api.FindRemoteMediaByHash(photoSHA1); checkErr == nil && len(existingKey) > 0 {
-			AddHashToSyncCache(photoSHA1)
-			AddHashToSyncCache(videoSHA1)
+			AddHashToSyncCache(syncAccount(api), photoSHA1)
+			AddHashToSyncCache(syncAccount(api), videoSHA1)
 			reporter.ThreadStatus(ThreadStatus{
 				WorkerID: workerID,
 				Status:   "completed",
@@ -180,8 +188,8 @@ func uploadLivePhotoWithCallback(
 		return "", false, fmt.Errorf("Live Photo media key not received")
 	}
 
-	AddHashToSyncCache(photoSHA1)
-	AddHashToSyncCache(videoSHA1)
+	AddHashToSyncCache(syncAccount(api), photoSHA1)
+	AddHashToSyncCache(syncAccount(api), videoSHA1)
 
 	if options.DeleteFromHost {
 		if err := removeLivePhotoFiles(pair); err != nil {
@@ -258,8 +266,8 @@ func reconcileExistingLivePhoto(
 	if mediaKey == "" {
 		return "", fmt.Errorf("updated Live Photo media key not received")
 	}
-	AddHashToSyncCache(photoSHA1)
-	AddHashToSyncCache(videoSHA1)
+	AddHashToSyncCache(syncAccount(api), photoSHA1)
+	AddHashToSyncCache(syncAccount(api), videoSHA1)
 	if options.DeleteFromHost {
 		if err := removeLivePhotoFiles(pair); err != nil {
 			return mediaKey, err

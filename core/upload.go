@@ -600,7 +600,7 @@ func uploadSingleFile(ctx context.Context, api *Api, filePath string, opts Uploa
 			})
 		}
 		if len(mediakey) > 0 {
-			AddHashToSyncCache(sha1_hash_bytes)
+			AddHashToSyncCache(api.account, sha1_hash_bytes)
 			reporter.ThreadStatus(ThreadStatus{
 				WorkerID: workerID,
 				Status:   "completed",
@@ -674,7 +674,7 @@ func uploadSingleFile(ctx context.Context, api *Api, filePath string, opts Uploa
 	if err != nil {
 		// If Google Photos rejected the commit with empty media key, check if the item already exists in library
 		if existingKey, checkErr := api.FindRemoteMediaByHash(sha1_hash_bytes); checkErr == nil && len(existingKey) > 0 {
-			AddHashToSyncCache(sha1_hash_bytes)
+			AddHashToSyncCache(api.account, sha1_hash_bytes)
 			reporter.ThreadStatus(ThreadStatus{
 				WorkerID: workerID,
 				Status:   "completed",
@@ -694,7 +694,7 @@ func uploadSingleFile(ctx context.Context, api *Api, filePath string, opts Uploa
 		return "", fmt.Errorf("media key not received")
 	}
 
-	AddHashToSyncCache(sha1_hash_bytes)
+	AddHashToSyncCache(api.account, sha1_hash_bytes)
 
 	if opts.DeleteFromHost {
 		if err := os.Remove(filePath); err != nil {

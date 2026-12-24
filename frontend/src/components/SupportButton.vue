@@ -75,9 +75,15 @@ async function openPayPal(e: MouseEvent) {
     title="Support developer on PayPal (paypal.me/jedinmathew)"
     @click="openPayPal"
   >
-    <PayPalIcon :size="14" class="group-hover:scale-110 transition-transform duration-150" />
+    <PayPalIcon
+      :size="14"
+      class="group-hover:scale-110 transition-transform duration-150"
+    />
     <span class="text-xs font-medium text-sky-300 group-hover:text-sky-200 transition-colors">Support me</span>
-    <Heart v-if="props.showHeart" class="size-3 text-rose-400 fill-rose-400/30 group-hover:scale-125 transition-transform duration-150" />
+    <Heart
+      v-if="props.showHeart"
+      class="size-3 text-rose-400 fill-rose-400/30 group-hover:scale-125 transition-transform duration-150"
+    />
   </button>
 </template>
 

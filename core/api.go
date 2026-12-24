@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"app/generated"
@@ -22,6 +23,8 @@ import (
 // images and linked Live Photos; pairing changes the request body, not the RPC.
 const photosCreateMediaItemsEndpoint = "https://photosdata-pa.googleapis.com/6439526531001121323/16538846908252377752"
 
+const authTimeout = 30 * time.Second
+
 type Api struct {
 	androidAPIVersion int64
 	model             string
@@ -31,7 +34,9 @@ type Api struct {
 	language          string
 	authData          string
 	client            *http.Client
+	authMu            sync.Mutex // guards authResponseCache
 	authResponseCache map[string]string
+	account           string
 	commitEndpoint    string
 	commitRetryConfig *RetryConfig
 	saver             bool
@@ -104,6 +109,7 @@ func newAPIFromCredential(credentials string, proxy string) (*Api, error) {
 		language:          params.Get("lang"),
 		authData:          strings.TrimSpace(credentials),
 		client:            client,
+		account:           params.Get("Email"),
 		authResponseCache: map[string]string{
 			"Expiry": "0",
 			"Auth":   "",
@@ -121,6 +127,9 @@ func newAPIFromCredential(credentials string, proxy string) (*Api, error) {
 }
 
 func (a *Api) BearerToken() (string, error) {
+	a.authMu.Lock()
+	defer a.authMu.Unlock()
+
 	expiryStr := a.authResponseCache["Expiry"]
 	expiry, err := strconv.ParseInt(expiryStr, 10, 64)
 	if err != nil {
@@ -128,7 +137,10 @@ func (a *Api) BearerToken() (string, error) {
 	}
 
 	if expiry <= time.Now().Unix() {
-		resp, err := a.getAuthToken()
+		// Every request waits for this one, so it must not be able to hang.
+		ctx, cancel := context.WithTimeout(context.Background(), authTimeout)
+		defer cancel()
+		resp, err := a.getAuthToken(ctx)
 		if err != nil {
 			return "", fmt.Errorf("failed to get auth token: %w", err)
 		}
@@ -142,7 +154,7 @@ func (a *Api) BearerToken() (string, error) {
 	return "", errors.New("auth response does not contain bearer token")
 }
 
-func (a *Api) getAuthToken() (map[string]string, error) {
+func (a *Api) getAuthToken(ctx context.Context) (map[string]string, error) {
 	authDataValues, err := url.ParseQuery(a.authData)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse auth data: %w", err)
@@ -177,7 +189,8 @@ func (a *Api) getAuthToken() (map[string]string, error) {
 		"User-Agent":      "GoogleAuth/1.4 (Pixel XL PQ2A.190205.001); gzip",
 	}
 
-	req, err := http.NewRequest(
+	req, err := http.NewRequestWithContext(
+		ctx,
 		"POST",
 		"https://android.googleapis.com/auth",
 		strings.NewReader(authRequestData.Encode()),
@@ -308,6 +321,10 @@ func (a *Api) GetUploadToken(shaHashB64 string, fileSize int64) (string, error) 
 
 // Check library for existing files with the hash
 func (a *Api) FindRemoteMediaByHash(shaHash []byte) (string, error) {
+	return a.findRemoteMediaByHash(context.Background(), shaHash)
+}
+
+func (a *Api) findRemoteMediaByHash(ctx context.Context, shaHash []byte) (string, error) {
 	// Create the protobuf message
 
 	// Create and initialize the protobuf message with all required nested structures
@@ -342,7 +359,8 @@ func (a *Api) FindRemoteMediaByHash(shaHash []byte) (string, error) {
 	}
 
 	// Create the request
-	req, err := http.NewRequest(
+	req, err := http.NewRequestWithContext(
+		ctx,
 		"POST",
 		"https://photosdata-pa.googleapis.com/6439526531001121323/5084965799730810217",
 		bytes.NewReader(serializedData),

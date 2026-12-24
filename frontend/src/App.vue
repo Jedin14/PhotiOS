@@ -5,10 +5,12 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import {
   Sheet,
   SheetContent,
+  SheetDescription,
+  SheetTitle,
   SheetTrigger,
 } from '@/components/ui/sheet'
 import { useColorMode } from '@vueuse/core'
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { UserPlus, Sparkles, Settings as SettingsIcon, Image as ImageIcon } from '@lucide/vue'
 import { ConfigManager } from '../bindings/app/core'
 import { Events } from '@wailsio/runtime'
@@ -21,8 +23,12 @@ import Upload from './Upload.vue'
 import { uploadManager } from './utils/UploadManager'
 import Toaster from './components/ui/sonner/Sonner.vue'
 import IPhoneBanner from './components/IPhoneBanner.vue'
-import IPhonePhotoGrid, { type ScanResult } from './components/IPhonePhotoGrid.vue'
+import IPhonePhotoGrid, { type PhoneUpload } from './components/IPhonePhotoGrid.vue'
 import IPhoneScanProgress from './components/IPhoneScanProgress.vue'
+import BentoStats from './components/fx/BentoStats.vue'
+import { vMagnetic } from './components/fx/motion'
+import { phones, type PhoneDevice } from './utils/phones'
+import { toastFloor } from './utils/toastFloor'
 import SupportButton from './components/SupportButton.vue'
 
 import { toast } from "vue-sonner"
@@ -49,92 +55,67 @@ const isExtractingTokenBinding = ref(false)
 const isAccountSetupOpen = ref(false)
 const removingAccount = ref('')
 
-interface IPhoneStatus {
-  connected: boolean
-  deviceName: string
-  devicePath: string
-}
+// Notifications sit above the buttons at the bottom of a screen. Screens
+// without such a bar show them at the top, over the logo.
+const toastPosition = computed(() => toastFloor.value === null ? 'top-center' : 'bottom-center')
+const toastOffset = computed(() => ({ top: 12, bottom: (toastFloor.value ?? 0) + 10, left: 16, right: 16 }))
 
-interface IPhoneScanProgressData {
-  phase: string
-  total: number
-  scanned: number
-  unsyncedCount: number
-}
+const { state: phoneState } = phones
+const startingPhoneUpload = ref(false)
 
-// iPhone state
-const iphoneStatus = ref<IPhoneStatus | null>(null)
-const isIPhoneBannerDismissed = ref(false)
-const isScanningIPhone = ref(false)
-const iphoneScanProgress = ref<IPhoneScanProgressData | null>(null)
-const iphoneScanResult = ref<ScanResult | null>(null)
-const currentView = ref<'default' | 'iphone-scanning' | 'iphone-grid'>('default')
+const resultStats = computed(() => {
+  const { success, fail, skipped } = uploadState.results
+  return [
+    { label: 'Uploaded', value: success.length, tone: 'good' as const },
+    { label: 'Skipped', value: skipped.length },
+    { label: 'Failed', value: fail.length, tone: fail.length > 0 ? 'bad' as const : undefined },
+  ]
+})
 
-function startIPhoneScan() {
+function scanPhone(device: PhoneDevice) {
   if (options.value.length === 0) {
     toast.error('Connect Google Photos first', {
-      description: 'Please add a Google account to check for unsynced photos.',
+      description: 'Add a Google account to see which photos are not backed up yet.',
     })
     openAccountSetup()
     return
   }
-  isScanningIPhone.value = true
-  iphoneScanProgress.value = { phase: 'discovering', total: 0, scanned: 0, unsyncedCount: 0 }
-  currentView.value = 'iphone-scanning'
-  Events.Emit('iphone-scan-request')
+  phones.startScan(device)
 }
 
-function cancelIPhoneScan() {
-  isScanningIPhone.value = false
-  currentView.value = 'default'
-  Events.Emit('iphone-scan-cancel')
-  toast('Scan cancelled')
-}
-
-function dismissIPhoneBanner() {
-  isIPhoneBannerDismissed.value = true
-}
-
-function handleBackFromGrid() {
-  currentView.value = 'default'
-}
-
-interface IPhoneUploadOptions {
-  paths: string[]
-  albumMode: 'none' | 'name' | 'auto'
-  albumName?: string
-}
-
-async function handleIPhoneUpload(opts: IPhoneUploadOptions) {
+async function uploadFromPhone({ paths, album }: PhoneUpload) {
+  if (startingPhoneUpload.value) return
+  startingPhoneUpload.value = true
   try {
-    if (opts.albumMode === 'name' && opts.albumName) {
-      await ConfigManager.SetAlbumName(opts.albumName)
-      await ConfigManager.SetAlbumAutoMode(false)
-    } else if (opts.albumMode === 'auto') {
-      await ConfigManager.SetAlbumName('')
-      await ConfigManager.SetAlbumAutoMode(true)
-    } else {
-      await ConfigManager.SetAlbumName('')
-      await ConfigManager.SetAlbumAutoMode(false)
-    }
-
-    Events.Emit('startIPhoneUpload', { files: opts.paths })
-    currentView.value = 'default'
+    await ConfigManager.SetAlbumName(album?.mode === 'name' ? album.name : '')
+    await ConfigManager.SetAlbumAutoMode(album?.mode === 'auto')
+    await Events.Emit('startPhoneUpload', { files: paths })
   } catch (error) {
-    console.error('Failed to configure album and start upload:', error)
+    startingPhoneUpload.value = false
+    console.error('Failed to start upload:', error)
     toast.error('Failed to start upload', {
       description: error instanceof Error ? error.message : String(error),
     })
   }
 }
 
-function handleIPhoneUploadSelected(paths: string[]) {
-  handleIPhoneUpload({ paths, albumMode: 'none' })
+function onPhoneUploadProblem({ data }: { data: { started: boolean, missing: number } }) {
+  startingPhoneUpload.value = false
+  if (data.missing > 0) {
+    toast.warning(`${data.missing.toLocaleString()} photo${data.missing === 1 ? ' is' : 's are'} no longer available`, {
+      description: 'Connect the device and scan again to upload them.',
+    })
+  } else if (!data.started) {
+    toast.error('Upload did not start', { description: 'Another upload may still be finishing. Try again in a moment.' })
+  }
 }
 
-function handleIPhoneUploadAll() {
-  handleIPhoneUpload({ paths: [], albumMode: 'none' })
-}
+watch(() => uploadState.isUploading, (isUploading) => {
+  if (!isUploading) return
+  startingPhoneUpload.value = false
+  phoneState.view = 'home'
+  // Synchronous, because an upload can start and finish within one update.
+}, { flush: 'sync' })
 
 watch(selectedOption, async (newValue) => {
   if (newValue) {
@@ -346,6 +327,8 @@ onMounted(() => {
   window.addEventListener('albumError', albumErrorHandler)
   window.addEventListener('uploadError', uploadErrorHandler)
 
+  Events.On('phone-upload-problem', onPhoneUploadProblem)
+
   // Listen for files-dropped event from backend
   Events.On('files-dropped', async (event: { data: { files: string[]; dropZone: string } }) => {
     const { files, dropZone } = event.data
@@ -366,50 +349,6 @@ onMounted(() => {
           description: error instanceof Error ? error.message : String(error),
         })
       }
-    }
-  })
-
-  // iPhone connection events
-  Events.On('iphone-connected', (event: { data: IPhoneStatus }) => {
-    iphoneStatus.value = event.data
-    isIPhoneBannerDismissed.value = false
-    toast.success(`iPhone Connected: ${event.data.deviceName}`, {
-      description: 'Ready to check for unsynced photos.',
-      action: {
-        label: 'Scan Now',
-        onClick: () => startIPhoneScan(),
-      },
-    })
-  })
-
-  Events.On('iphone-disconnected', () => {
-    if (iphoneStatus.value?.connected) {
-      toast('iPhone Disconnected')
-    }
-    iphoneStatus.value = null
-    isScanningIPhone.value = false
-    if (currentView.value === 'iphone-scanning' || currentView.value === 'iphone-grid') {
-      currentView.value = 'default'
-    }
-  })
-
-  Events.On('iphone-scan-progress', (event: { data: IPhoneScanProgressData }) => {
-    iphoneScanProgress.value = event.data
-  })
-
-  Events.On('iphone-scan-complete', (event: { data: ScanResult }) => {
-    isScanningIPhone.value = false
-    iphoneScanResult.value = event.data
-    if (event.data.unsyncedCount > 0) {
-      currentView.value = 'iphone-grid'
-      toast.success('Scan Complete', {
-        description: `Found ${event.data.unsyncedCount} unsynced photo${event.data.unsyncedCount !== 1 ? 's' : ''} to upload.`,
-      })
-    } else {
-      currentView.value = 'default'
-      toast.success('All Synced!', {
-        description: `All ${event.data.totalOnPhone} photos on your iPhone are already in Google Photos.`,
-      })
     }
   })
 })
@@ -441,7 +380,8 @@ onUnmounted(() => {
       <div
         data-file-drop-target
         data-drop-zone="regular"
-        class="flex-1 flex flex-col items-center justify-center border-2 border-dashed border-muted-foreground/50 rounded-xl transition-all duration-200 drop-zone"
+        class="flex-1 flex flex-col items-center justify-center border-2 border-dashed border-muted-foreground/50 rounded-xl transition-all duration-200 drop-zone seq"
+        style="--i: 0"
       >
         <h2 class="text-xl font-semibold select-none text-muted-foreground">
           Upload Only
@@ -453,7 +393,8 @@ onUnmounted(() => {
       <div
         data-file-drop-target
         data-drop-zone="album"
-        class="flex-1 flex flex-col items-center justify-center border-2 border-dashed border-muted-foreground/50 rounded-xl transition-all duration-200 drop-zone"
+        class="flex-1 flex flex-col items-center justify-center border-2 border-dashed border-muted-foreground/50 rounded-xl transition-all duration-200 drop-zone seq"
+        style="--i: 1"
       >
         <h2 class="text-xl font-semibold select-none text-muted-foreground">
           Upload to Album
@@ -465,7 +406,8 @@ onUnmounted(() => {
       <div
         data-file-drop-target
         data-drop-zone="auto-album"
-        class="flex-1 flex flex-col items-center justify-center border-2 border-dashed border-muted-foreground/50 rounded-xl transition-all duration-200 drop-zone"
+        class="flex-1 flex flex-col items-center justify-center border-2 border-dashed border-muted-foreground/50 rounded-xl transition-all duration-200 drop-zone seq"
+        style="--i: 2"
       >
         <h2 class="text-xl font-semibold select-none text-muted-foreground">
           Auto Album
@@ -476,59 +418,62 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- iPhone photo grid view -->
+    <!-- New photos found on a phone -->
     <div
-      v-else-if="!uploadState.isUploading && currentView === 'iphone-grid' && iphoneScanResult"
-      class="w-screen h-screen flex flex-col"
+      v-else-if="!uploadState.isUploading && phoneState.view === 'photos'"
+      class="w-screen h-screen"
       style="--wails-draggable: none"
     >
       <IPhonePhotoGrid
-        :scan-result="iphoneScanResult"
-        :is-uploading="uploadState.isUploading"
-        @upload="handleIPhoneUpload"
-        @upload-selected="handleIPhoneUploadSelected"
-        @upload-all="handleIPhoneUploadAll"
-        @back="handleBackFromGrid"
+        :starting="startingPhoneUpload"
+        @upload="uploadFromPhone"
       />
     </div>
 
-    <!-- iPhone scanning view -->
+    <!-- Phone scan in progress -->
     <div
-      v-else-if="!uploadState.isUploading && currentView === 'iphone-scanning'"
-      class="w-screen h-screen flex flex-col items-center justify-center p-6"
+      v-else-if="!uploadState.isUploading && phoneState.view === 'scan'"
+      class="w-screen h-screen"
       style="--wails-draggable: none"
     >
-      <IPhoneScanProgress
-        :phase="iphoneScanProgress?.phase || 'discovering'"
-        :total="iphoneScanProgress?.total || 0"
-        :scanned="iphoneScanProgress?.scanned || 0"
-        :unsynced-count="iphoneScanProgress?.unsyncedCount || 0"
-        @cancel="cancelIPhoneScan"
-      />
+      <IPhoneScanProgress />
     </div>
 
-    <!-- Normal UI (not dragging) -->
     <!-- Normal UI (not dragging) -->
     <div
       v-else-if="!uploadState.isUploading"
-      class="w-screen h-screen flex flex-col items-center gap-3.5 max-w-md px-6 justify-between select-none"
-      :class="iphoneStatus?.connected && !isIPhoneBannerDismissed ? 'pt-6 pb-2' : 'pt-10 pb-2'"
+      class="w-screen h-screen flex flex-col items-center gap-3.5 max-w-md px-6 pb-2 justify-between select-none overflow-y-auto"
+      :class="phoneState.devices.length > 0 ? 'pt-6' : 'pt-10'"
       data-file-drop-target
     >
       <div class="w-full flex flex-col items-center gap-3.5">
         <!-- PhotiOS Brand Header -->
-        <div class="flex flex-col items-center gap-1 text-center select-none brand-header">
+        <div class="seq flex flex-col items-center gap-1 text-center select-none brand-header">
           <div class="relative flex items-center justify-center">
-            <div class="absolute -inset-1 rounded-2xl bg-gradient-to-r from-emerald-500/20 via-sky-500/20 to-purple-500/20 blur-md opacity-75 animate-pulse" />
+            <div class="absolute -inset-1 rounded-2xl bg-gradient-to-r from-emerald-500/20 via-sky-500/20 to-purple-500/20 blur-md opacity-75" />
             <div class="relative flex size-11 items-center justify-center rounded-2xl bg-gradient-to-br from-zinc-800 to-zinc-900 border border-white/10 shadow-lg">
-              <svg class="size-6 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
-                <circle cx="12" cy="13" r="3"/>
+              <svg
+                class="size-6 text-emerald-400"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+                <circle
+                  cx="12"
+                  cy="13"
+                  r="3"
+                />
               </svg>
             </div>
           </div>
           <div class="flex items-center gap-2 mt-1">
-            <h1 class="text-xl font-bold tracking-tight text-foreground">PhotiOS</h1>
+            <h1 class="text-xl font-bold tracking-tight text-foreground">
+              PhotiOS
+            </h1>
             <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
               <Sparkles class="size-3" /> Unlimited
             </span>
@@ -538,23 +483,24 @@ onUnmounted(() => {
           </p>
         </div>
 
-        <!-- iPhone connection banner -->
-        <div
-          v-if="iphoneStatus?.connected && !isIPhoneBannerDismissed"
-          class="w-full mb-1"
-          style="--wails-draggable: none"
+        <!-- Connected phones and cards -->
+        <IPhoneBanner
+          class="seq"
+          style="--i: 1"
+          @scan="scanPhone"
+        />
+        <p
+          v-if="phoneState.problem"
+          class="w-full max-w-xs rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-300"
         >
-          <IPhoneBanner
-            :device-name="iphoneStatus.deviceName"
-            :is-scanning="isScanningIPhone"
-            :scan-progress="iphoneScanProgress || undefined"
-            @scan="startIPhoneScan"
-            @dismiss="dismissIPhoneBanner"
-            @cancel-scan="cancelIPhoneScan"
-          />
-        </div>
+          {{ phoneState.problem }}
+        </p>
+
         <template v-if="options.length === 0">
-          <div class="flex max-w-xs flex-col items-center gap-4 text-center mt-4">
+          <div
+            class="seq flex max-w-xs flex-col items-center gap-4 text-center mt-4"
+            style="--i: 2"
+          >
             <div class="flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
               <UserPlus class="size-5" />
             </div>
@@ -568,12 +514,16 @@ onUnmounted(() => {
             </div>
             <div class="flex items-center gap-2">
               <Button
+                v-magnetic
                 class="cursor-pointer select-none"
                 @click="openAccountSetup"
               >
                 Add Google account
               </Button>
-              <SupportButton variant="compact" show-heart />
+              <SupportButton
+                variant="compact"
+                show-heart
+              />
             </div>
           </div>
         </template>
@@ -614,6 +564,7 @@ onUnmounted(() => {
                   Cancel
                 </Button>
                 <Button
+                  v-magnetic
                   class="cursor-pointer select-none text-xs"
                   :disabled="!albumNameOrKey.trim()"
                   @click="confirmAlbumUpload"
@@ -626,7 +577,10 @@ onUnmounted(() => {
 
           <!-- Normal UI when not dragging -->
           <template v-else>
-            <div class="flex flex-col items-center gap-2 w-full max-w-xs">
+            <div
+              class="seq flex flex-col items-center gap-2 w-full max-w-xs"
+              style="--i: 2"
+            >
               <GoogleAccountSelect
                 v-model="selectedOption"
                 :options="options"
@@ -654,18 +608,28 @@ onUnmounted(() => {
             </div>
 
             <!-- Drop zone indicator card -->
-            <div 
-              class="w-full max-w-xs py-5 px-4 border border-dashed border-white/10 rounded-xl flex flex-col items-center justify-center gap-2 bg-white/[0.02] hover:bg-white/[0.04] transition-colors select-none"
+            <div
+              class="seq w-full max-w-xs py-5 px-4 border border-dashed border-white/10 rounded-xl flex flex-col items-center justify-center gap-2 bg-white/[0.02] hover:bg-white/[0.04] transition-colors select-none"
+              style="--i: 3"
             >
               <div class="size-8 rounded-full bg-white/5 flex items-center justify-center text-muted-foreground">
                 <ImageIcon :size="16" />
               </div>
               <p class="text-xs font-medium text-muted-foreground/90 text-center">
-                Drop photos or connect your iPhone to sync
+                Drop photos here, or connect your iPhone or Android phone
+              </p>
+              <p
+                v-if="phoneState.devices.length === 0"
+                class="text-[11px] text-muted-foreground text-center"
+              >
+                Unlock the phone first. On Android, set USB to File transfer.
               </p>
             </div>
 
-            <div class="flex items-center gap-2 select-none">
+            <div
+              class="seq flex items-center gap-2 select-none"
+              style="--i: 4"
+            >
               <Sheet>
                 <SheetTrigger>
                   <Button
@@ -677,28 +641,35 @@ onUnmounted(() => {
                   </Button>
                 </SheetTrigger>
                 <SheetContent side="bottom">
+                  <SheetTitle class="sr-only">
+                    Settings
+                  </SheetTitle>
+                  <SheetDescription class="sr-only">
+                    Upload and account preferences
+                  </SheetDescription>
                   <TooltipProvider disable-hoverable-content>
                     <SettingsPanel />
                   </TooltipProvider>
                 </SheetContent>
               </Sheet>
 
-              <SupportButton variant="compact" show-heart />
+              <SupportButton
+                variant="compact"
+                show-heart
+              />
             </div>
 
             <div
               v-if="uploadState.uploadedFiles > 0 || uploadState.results.fail.length > 0"
-              class="flex flex-col items-center gap-2 border rounded-lg p-4 mt-2 w-full max-w-xs"
+              class="flex flex-col items-center gap-3 mt-2 w-full max-w-xs"
             >
-              <h3 class="text-sm font-semibold select-none">
-                Upload Results
-              </h3>
-              <div class="text-xs text-muted-foreground flex flex-col gap-0.5">
-                <span>Successful: {{ uploadState.results.success.length }}</span>
-                <span>Failed: {{ uploadState.results.fail.length }}</span>
-                <span>Skipped: {{ uploadState.results.skipped.length }}</span>
-                <span>Warnings: {{ uploadState.results.warnings.length }}</span>
-              </div>
+              <BentoStats :stats="resultStats" />
+              <p
+                v-if="uploadState.results.warnings.length > 0"
+                class="text-xs text-amber-300"
+              >
+                {{ uploadState.results.warnings.length }} warning{{ uploadState.results.warnings.length === 1 ? '' : 's' }} in the full results
+              </p>
               <Button
                 variant="outline"
                 class="cursor-pointer select-none text-xs min-w-[120px]"
@@ -729,10 +700,12 @@ onUnmounted(() => {
       @account-added="refreshCredentials"
     />
     <Toaster
-      position="bottom-center"
+      :position="toastPosition"
+      :offset="toastOffset"
+      :mobile-offset="toastOffset"
+      theme="dark"
       rich-colors
-      expand
-      :visible-toasts="4"
+      :visible-toasts="3"
     />
   </main>
 </template>

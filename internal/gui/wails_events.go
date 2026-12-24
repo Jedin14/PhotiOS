@@ -22,13 +22,10 @@ func init() {
 	application.RegisterEvent[core.FilesDroppedEvent]("files-dropped")
 	application.RegisterEvent[core.StartUploadEvent]("startUpload")
 
-	// iPhone events
-	application.RegisterEvent[core.IPhoneStatus]("iphone-connected")
-	application.RegisterEvent[application.Void]("iphone-disconnected")
-	application.RegisterEvent[core.IPhoneScanProgress]("iphone-scan-progress")
-	application.RegisterEvent[core.IPhoneScanResult]("iphone-scan-complete")
-	application.RegisterEvent[application.Void]("iphone-scan-request")
-	application.RegisterEvent[application.Void]("iphone-scan-cancel")
-	application.RegisterEvent[core.StartUploadEvent]("startIPhoneUpload")
+	// Phone events
+	application.RegisterEvent[core.PhoneState]("phones-changed")
+	application.RegisterEvent[core.PhoneScanProgress]("phone-scan-progress")
+	application.RegisterEvent[core.PhoneScanResult]("phone-scan-complete")
+	application.RegisterEvent[core.StartUploadEvent]("startPhoneUpload")
+	application.RegisterEvent[core.PhoneUploadProblem]("phone-upload-problem")
 }
-

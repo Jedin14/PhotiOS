@@ -18,13 +18,11 @@ declare module "@wailsio/runtime" {
             "albumError": core$0.AlbumError;
             "albumProgress": core$0.AlbumStatus;
             "files-dropped": core$0.FilesDroppedEvent;
-            "iphone-connected": core$0.IPhoneStatus;
-            "iphone-disconnected": void;
-            "iphone-scan-cancel": void;
-            "iphone-scan-complete": core$0.IPhoneScanResult;
-            "iphone-scan-progress": core$0.IPhoneScanProgress;
-            "iphone-scan-request": void;
-            "startIPhoneUpload": core$0.StartUploadEvent;
+            "phone-scan-complete": core$0.PhoneScanResult;
+            "phone-scan-progress": core$0.PhoneScanProgress;
+            "phone-upload-problem": core$0.PhoneUploadProblem;
+            "phones-changed": core$0.PhoneState;
+            "startPhoneUpload": core$0.StartUploadEvent;
             "startUpload": core$0.StartUploadEvent;
             "uploadCancel": void;
             "uploadStart": core$0.UploadBatchStart;

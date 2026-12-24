@@ -18,9 +18,11 @@ func NewHTTPClientWithProxy(proxyURLStr string) (*http.Client, error) {
 
 	// Configure connection pooling for concurrent uploads
 	transport.MaxIdleConns = 100
-	transport.MaxIdleConnsPerHost = 10
-	transport.MaxConnsPerHost = 10
+	transport.MaxIdleConnsPerHost = 16
+	transport.MaxConnsPerHost = 16
 	transport.IdleConnTimeout = 90 * time.Second
+	// Counted from the end of the request, so large uploads are not affected.
+	transport.ResponseHeaderTimeout = 2 * time.Minute
 
 	// Configure proxy if provided
 	if proxyURLStr != "" {

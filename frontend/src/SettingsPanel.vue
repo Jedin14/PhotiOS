@@ -156,7 +156,9 @@ watch(() => settings.value.uploadThreads, async (newValue) => {
   <div class="flex flex-col gap-2.5 m-4">
     <div class="flex items-center justify-between pb-2 border-b border-white/8 mb-1 select-none">
       <div class="flex items-center gap-2">
-        <h2 class="text-sm font-bold tracking-tight text-foreground">PhotiOS Settings</h2>
+        <h2 class="text-sm font-bold tracking-tight text-foreground">
+          PhotiOS Settings
+        </h2>
         <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/20">Unlimited</span>
       </div>
       <span class="text-[11px] text-muted-foreground/60">v1.0</span>
@@ -236,7 +238,10 @@ watch(() => settings.value.uploadThreads, async (newValue) => {
       class="rounded-lg p-2.5 text-xs flex items-center gap-2 select-none my-1"
       :class="!settings.useQuota ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'"
     >
-      <Sparkles v-if="!settings.useQuota" class="size-4 shrink-0 text-emerald-400" />
+      <Sparkles
+        v-if="!settings.useQuota"
+        class="size-4 shrink-0 text-emerald-400"
+      />
       <span v-if="!settings.useQuota && !settings.saver">
         <strong>Unlimited Original Quality:</strong> Uses 0 bytes of Google Drive / Google One storage (Pixel XL spoofing).
       </span>

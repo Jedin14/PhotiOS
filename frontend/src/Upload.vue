@@ -5,9 +5,17 @@ import { Progress } from "./components/ui/progress"
 import { ScrollArea } from "./components/ui/scroll-area"
 import ThreadProgress from "./components/ThreadProgress.vue"
 import { uploadManager } from './utils/UploadManager'
+import { formatBytes } from './utils/format'
+import { useToastFloor } from './utils/toastFloor'
+import CheckDraw from './components/fx/CheckDraw.vue'
+import CollapseList from './components/fx/CollapseList.vue'
+import Odometer from './components/fx/Odometer.vue'
 import { X, Clock, Zap, FolderPlus, AlertTriangle } from '@lucide/vue'
 
 const { state } = uploadManager
+
+const cancelBar = ref<HTMLElement | null>(null)
+useToastFloor(cancelBar)
 
 // Elapsed time ticker
 const elapsedSeconds = ref(0)
@@ -37,15 +45,6 @@ const progressPercent = computed(() => {
   if (state.totalFiles === 0) return 0
   return Math.round((state.uploadedFiles / state.totalFiles) * 100)
 })
-
-// Format bytes to human readable
-function formatBytes(bytes: number, decimals = 1): string {
-  if (bytes === 0) return '0 B'
-  const k = 1024
-  const sizes = ['B', 'KB', 'MB', 'GB']
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(decimals)) + ' ' + sizes[i]
-}
 
 // Format speed
 const speedDisplay = computed(() => {
@@ -83,11 +82,11 @@ function warningFiles(paths: string[]): string {
 </script>
 
 <template>
-  <div class="flex flex-col h-full w-full px-4 pt-6 pb-4">
+  <div class="flex flex-col h-full w-full px-4 pt-6">
     <!-- Header with file count -->
     <div class="text-center mb-3">
       <p class="text-2xl font-bold tabular-nums">
-        {{ state.uploadedFiles }}<span class="text-muted-foreground font-normal">/</span><span class="text-muted-foreground">{{ state.totalFiles }}</span>
+        <Odometer :value="state.uploadedFiles" /><span class="text-muted-foreground font-normal">/</span><span class="text-muted-foreground">{{ state.totalFiles.toLocaleString() }}</span>
       </p>
       <p class="text-xs text-muted-foreground">
         items processed
@@ -116,7 +115,7 @@ function warningFiles(paths: string[]): string {
       <div class="flex justify-between mt-1.5 text-xs text-muted-foreground">
         <span v-if="bytesDisplay">{{ bytesDisplay }}</span>
         <span v-else>&nbsp;</span>
-        <span class="font-medium">{{ progressPercent }}%</span>
+        <span class="font-medium inline-flex"><Odometer :value="progressPercent" />%</span>
       </div>
     </div>
 
@@ -127,7 +126,12 @@ function warningFiles(paths: string[]): string {
     >
       <div class="flex items-center gap-2 mb-2">
         <FolderPlus
+          v-if="state.isCreatingAlbum"
           :size="14"
+          class="text-primary"
+        />
+        <CheckDraw
+          v-else
           class="text-primary"
         />
         <span class="text-sm font-medium">
@@ -146,29 +150,30 @@ function warningFiles(paths: string[]): string {
       </p>
     </div>
 
-    <div
-      v-if="state.warnings.length"
-      class="mb-3 space-y-1.5"
+    <CollapseList
+      class="max-h-32 overflow-y-auto"
+      :gap="6"
     >
       <div
         v-for="(warning, index) in state.warnings"
         :key="`${warning.Code}-${index}`"
-        class="flex gap-2 rounded-md bg-amber-500/10 px-2.5 py-2 text-amber-700 dark:text-amber-300"
       >
-        <AlertTriangle
-          :size="14"
-          class="mt-0.5 shrink-0"
-        />
-        <div class="min-w-0">
-          <p class="text-xs leading-snug">
-            {{ warning.Message }}
-          </p>
-          <p class="truncate text-[10px] opacity-75">
-            {{ warningFiles(warning.Paths) }}
-          </p>
+        <div class="flex gap-2 rounded-md bg-amber-500/10 px-2.5 py-2 text-amber-700 dark:text-amber-300">
+          <AlertTriangle
+            :size="14"
+            class="mt-0.5 shrink-0"
+          />
+          <div class="min-w-0">
+            <p class="text-xs leading-snug">
+              {{ warning.Message }}
+            </p>
+            <p class="truncate text-[10px] opacity-75">
+              {{ warningFiles(warning.Paths) }}
+            </p>
+          </div>
         </div>
       </div>
-    </div>
+    </CollapseList>
 
     <!-- Thread list - scrollable -->
     <div class="flex-1 min-h-0 mb-3">
@@ -178,8 +183,10 @@ function warningFiles(paths: string[]): string {
       <ScrollArea class="h-[calc(100%-20px)]">
         <div class="space-y-1.5 pr-3">
           <ThreadProgress
-            v-for="thread in threadsList"
+            v-for="(thread, index) in threadsList"
             :key="thread.WorkerID"
+            class="seq"
+            :style="{ '--i': index }"
             :thread="thread"
           />
         </div>
@@ -187,17 +194,22 @@ function warningFiles(paths: string[]): string {
     </div>
 
     <!-- Cancel button - fixed at bottom -->
-    <Button
-      variant="destructive"
-      size="sm"
-      class="w-full"
-      @click="() => uploadManager.cancelUpload()"
+    <div
+      ref="cancelBar"
+      class="pb-4"
     >
-      <X
-        :size="14"
-        class="mr-1"
-      />
-      Cancel Upload
-    </Button>
+      <Button
+        variant="destructive"
+        size="sm"
+        class="w-full"
+        @click="() => uploadManager.cancelUpload()"
+      >
+        <X
+          :size="14"
+          class="mr-1"
+        />
+        Cancel Upload
+      </Button>
+    </div>
   </div>
 </template>

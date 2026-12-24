@@ -1,4 +1,4 @@
-//go:build windows
+//go:build windows && !cli
 
 package core
 
@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
+	"runtime"
 	"syscall"
 	"unsafe"
 )
@@ -82,50 +83,46 @@ type winBITMAPINFO struct {
 // extractWindowsShellThumbnail extracts a thumbnail using Windows Shell IShellItemImageFactory.
 // Supports HEIC, MOV, MP4, JPEG, PNG, etc. natively without third-party dependencies.
 func extractWindowsShellThumbnail(filePath string, maxSize int) ([]byte, error) {
-	// Initialize COM for this thread if needed
-	procCoInitializeEx.Call(0, 2) // COINIT_APARTMENTTHREADED = 0x2
-	defer procCoUninitialize.Call()
+	// COM state belongs to the OS thread, so the goroutine must not move to
+	// another one until the thumbnail is done.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	// COINIT_APARTMENTTHREADED = 0x2. Only a successful call may be undone.
+	if hr, _, _ := procCoInitializeEx.Call(0, 2); int32(hr) >= 0 {
+		defer procCoUninitialize.Call()
+	}
 
 	pathPtr, err := syscall.UTF16PtrFromString(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("utf16 path: %w", err)
 	}
 
-	var factory uintptr
+	var factory *comObject
 	r1, _, _ := procSHCreateItemFromParsingName.Call(
 		uintptr(unsafe.Pointer(pathPtr)),
 		0,
 		uintptr(unsafe.Pointer(&iidIShellItemImageFactory)),
 		uintptr(unsafe.Pointer(&factory)),
 	)
-	if int32(r1) < 0 || factory == 0 {
+	if int32(r1) < 0 || factory == nil {
 		return nil, fmt.Errorf("SHCreateItemFromParsingName failed: hr=0x%x", r1)
 	}
 
-	// IShellItemImageFactory vtable:
-	// 0: QueryInterface
-	// 1: AddRef
-	// 2: Release
-	// 3: GetImage(SIZE size, SIIGBF flags, HBITMAP *phbm)
-	vtable := *(**[4]uintptr)(unsafe.Pointer(factory))
-	release := vtable[2]
-	getImage := vtable[3]
-
-	defer syscall.SyscallN(release, factory)
+	defer factory.release()
 
 	size := winSIZE{cx: int32(maxSize), cy: int32(maxSize)}
-	// SIIGBF_THUMBNAILONLY = 0x2, SIIGBF_SCALEUP = 0x1, SIIGBF_RESIZETOFIT = 0x0
-	// 0x0 allows scaling/fallback to icon or thumbnail
+	// Without this flag, Windows hands back a generic file icon when it cannot
+	// read the format, and that icon would be cached as if it were the photo.
+	const thumbnailOnly = 0x8 // SIIGBF_THUMBNAILONLY
 	var hBitmap uintptr
-	r1, _, _ = syscall.SyscallN(
-		getImage,
-		factory,
+	hr := factory.call(
+		3, // GetImage(SIZE size, SIIGBF flags, HBITMAP *phbm)
 		*(*uintptr)(unsafe.Pointer(&size)),
-		0, // SIIGBF_RESIZETOFIT
+		thumbnailOnly,
 		uintptr(unsafe.Pointer(&hBitmap)),
 	)
-	if int32(r1) < 0 || hBitmap == 0 {
-		return nil, fmt.Errorf("GetImage failed: hr=0x%x", r1)
+	if failed(hr) || hBitmap == 0 {
+		return nil, fmt.Errorf("GetImage failed: hr=0x%x", hr)
 	}
 	defer procDeleteObject.Call(hBitmap)
 

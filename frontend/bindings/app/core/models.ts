@@ -221,26 +221,58 @@ export class FilesDroppedEvent {
 }
 
 /**
- * IPhonePhoto represents a photo found on the connected iPhone.
+ * PhoneDevice is a connected phone, camera or card that photos can be read from.
  */
-export class IPhonePhoto {
+export class PhoneDevice {
+    "id": string;
+    "name": string;
+    "kind": string;
+
+    /** Creates a new PhoneDevice instance. */
+    constructor($$source: Partial<PhoneDevice> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("kind" in $$source)) {
+            this["kind"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PhoneDevice instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PhoneDevice {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PhoneDevice($$parsedSource as Partial<PhoneDevice>);
+    }
+}
+
+/**
+ * PhonePhoto is a photo or video on the phone that is not in Google Photos yet.
+ */
+export class PhonePhoto {
     "path": string;
     "fileName": string;
     "size": number;
     "extension": string;
 
     /**
-     * Thumbnail is a base64-encoded JPEG data URI (populated lazily or for previews)
+     * Modified is in Unix milliseconds, or 0 when the phone does not say.
      */
-    "thumbnail"?: string;
+    "modified": number;
 
     /**
-     * IsSynced indicates whether this photo already exists in Google Photos
+     * IsLive marks a Live Photo whose video is uploaded along with it.
      */
-    "isSynced": boolean;
+    "isLive": boolean;
 
-    /** Creates a new IPhonePhoto instance. */
-    constructor($$source: Partial<IPhonePhoto> = {}) {
+    /** Creates a new PhonePhoto instance. */
+    constructor($$source: Partial<PhonePhoto> = {}) {
         if (!("path" in $$source)) {
             this["path"] = "";
         }
@@ -253,36 +285,74 @@ export class IPhonePhoto {
         if (!("extension" in $$source)) {
             this["extension"] = "";
         }
-        if (!("isSynced" in $$source)) {
-            this["isSynced"] = false;
+        if (!("modified" in $$source)) {
+            this["modified"] = 0;
+        }
+        if (!("isLive" in $$source)) {
+            this["isLive"] = false;
         }
 
         Object.assign(this, $$source);
     }
 
     /**
-     * Creates a new IPhonePhoto instance from a string or object.
+     * Creates a new PhonePhoto instance from a string or object.
      */
-    static createFrom($$source: any = {}): IPhonePhoto {
+    static createFrom($$source: any = {}): PhonePhoto {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new IPhonePhoto($$parsedSource as Partial<IPhonePhoto>);
+        return new PhonePhoto($$parsedSource as Partial<PhonePhoto>);
     }
 }
 
 /**
- * IPhoneScanProgress represents scan progress for the frontend.
+ * PhoneScanProgress is sent a few times a second while a scan runs. Photos
+ * holds only what was found since the previous update.
  */
-export class IPhoneScanProgress {
+export class PhoneScanProgress {
+    "scanId": number;
+    "deviceId": string;
+
     /**
-     * "discovering", "checking", "complete"
+     * Phase is "waiting" (phone locked), "listing" or "checking".
      */
     "phase": string;
     "total": number;
     "scanned": number;
-    "unsyncedCount": number;
+    "unsynced": number;
+    "synced": number;
+    "photos": PhonePhoto[];
 
-    /** Creates a new IPhoneScanProgress instance. */
-    constructor($$source: Partial<IPhoneScanProgress> = {}) {
+    /**
+     * Bytes count only what has to be read from the phone in this scan.
+     */
+    "bytesTotal": number;
+    "bytesDone": number;
+    "bytesPerSecond": number;
+
+    /**
+     * CheckedTo is the date, in Unix milliseconds, down to which every photo has
+     * been read, or 0 when that is not known.
+     */
+    "checkedTo": number;
+
+    /**
+     * LargeLeft counts the large videos still to go once all photos are done.
+     */
+    "largeLeft": number;
+
+    /**
+     * Converting is set when the phone seems to convert photos as it sends them.
+     */
+    "converting": boolean;
+
+    /** Creates a new PhoneScanProgress instance. */
+    constructor($$source: Partial<PhoneScanProgress> = {}) {
+        if (!("scanId" in $$source)) {
+            this["scanId"] = 0;
+        }
+        if (!("deviceId" in $$source)) {
+            this["deviceId"] = "";
+        }
         if (!("phase" in $$source)) {
             this["phase"] = "";
         }
@@ -292,91 +362,184 @@ export class IPhoneScanProgress {
         if (!("scanned" in $$source)) {
             this["scanned"] = 0;
         }
-        if (!("unsyncedCount" in $$source)) {
-            this["unsyncedCount"] = 0;
+        if (!("unsynced" in $$source)) {
+            this["unsynced"] = 0;
         }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new IPhoneScanProgress instance from a string or object.
-     */
-    static createFrom($$source: any = {}): IPhoneScanProgress {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new IPhoneScanProgress($$parsedSource as Partial<IPhoneScanProgress>);
-    }
-}
-
-/**
- * IPhoneScanResult is the final result of a scan.
- */
-export class IPhoneScanResult {
-    "photos": IPhonePhoto[];
-    "totalOnPhone": number;
-    "unsyncedCount": number;
-    "syncedCount": number;
-
-    /** Creates a new IPhoneScanResult instance. */
-    constructor($$source: Partial<IPhoneScanResult> = {}) {
+        if (!("synced" in $$source)) {
+            this["synced"] = 0;
+        }
         if (!("photos" in $$source)) {
             this["photos"] = [];
         }
-        if (!("totalOnPhone" in $$source)) {
-            this["totalOnPhone"] = 0;
+        if (!("bytesTotal" in $$source)) {
+            this["bytesTotal"] = 0;
         }
-        if (!("unsyncedCount" in $$source)) {
-            this["unsyncedCount"] = 0;
+        if (!("bytesDone" in $$source)) {
+            this["bytesDone"] = 0;
         }
-        if (!("syncedCount" in $$source)) {
-            this["syncedCount"] = 0;
+        if (!("bytesPerSecond" in $$source)) {
+            this["bytesPerSecond"] = 0;
+        }
+        if (!("checkedTo" in $$source)) {
+            this["checkedTo"] = 0;
+        }
+        if (!("largeLeft" in $$source)) {
+            this["largeLeft"] = 0;
+        }
+        if (!("converting" in $$source)) {
+            this["converting"] = false;
         }
 
         Object.assign(this, $$source);
     }
 
     /**
-     * Creates a new IPhoneScanResult instance from a string or object.
+     * Creates a new PhoneScanProgress instance from a string or object.
      */
-    static createFrom($$source: any = {}): IPhoneScanResult {
-        const $$createField0_0 = $$createType4;
+    static createFrom($$source: any = {}): PhoneScanProgress {
+        const $$createField7_0 = $$createType4;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("photos" in $$parsedSource) {
-            $$parsedSource["photos"] = $$createField0_0($$parsedSource["photos"]);
+            $$parsedSource["photos"] = $$createField7_0($$parsedSource["photos"]);
         }
-        return new IPhoneScanResult($$parsedSource as Partial<IPhoneScanResult>);
+        return new PhoneScanProgress($$parsedSource as Partial<PhoneScanProgress>);
     }
 }
 
 /**
- * IPhoneStatus represents the current state of an iPhone connection.
+ * PhoneScanResult summarizes a finished scan.
  */
-export class IPhoneStatus {
-    "connected": boolean;
-    "deviceName": string;
-    "devicePath": string;
+export class PhoneScanResult {
+    "scanId": number;
+    "deviceId": string;
+    "total": number;
+    "unsynced": number;
+    "synced": number;
 
-    /** Creates a new IPhoneStatus instance. */
-    constructor($$source: Partial<IPhoneStatus> = {}) {
-        if (!("connected" in $$source)) {
-            this["connected"] = false;
+    /**
+     * Unreadable counts files and folders the phone refused to hand over.
+     */
+    "unreadable": number;
+
+    /**
+     * Unchecked counts photos listed as new because Google could not be asked.
+     */
+    "unchecked": number;
+
+    /**
+     * Problem is empty when the whole phone was scanned.
+     */
+    "problem": string;
+    "detail": string;
+
+    /** Creates a new PhoneScanResult instance. */
+    constructor($$source: Partial<PhoneScanResult> = {}) {
+        if (!("scanId" in $$source)) {
+            this["scanId"] = 0;
         }
-        if (!("deviceName" in $$source)) {
-            this["deviceName"] = "";
+        if (!("deviceId" in $$source)) {
+            this["deviceId"] = "";
         }
-        if (!("devicePath" in $$source)) {
-            this["devicePath"] = "";
+        if (!("total" in $$source)) {
+            this["total"] = 0;
+        }
+        if (!("unsynced" in $$source)) {
+            this["unsynced"] = 0;
+        }
+        if (!("synced" in $$source)) {
+            this["synced"] = 0;
+        }
+        if (!("unreadable" in $$source)) {
+            this["unreadable"] = 0;
+        }
+        if (!("unchecked" in $$source)) {
+            this["unchecked"] = 0;
+        }
+        if (!("problem" in $$source)) {
+            this["problem"] = "";
+        }
+        if (!("detail" in $$source)) {
+            this["detail"] = "";
         }
 
         Object.assign(this, $$source);
     }
 
     /**
-     * Creates a new IPhoneStatus instance from a string or object.
+     * Creates a new PhoneScanResult instance from a string or object.
      */
-    static createFrom($$source: any = {}): IPhoneStatus {
+    static createFrom($$source: any = {}): PhoneScanResult {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new IPhoneStatus($$parsedSource as Partial<IPhoneStatus>);
+        return new PhoneScanResult($$parsedSource as Partial<PhoneScanResult>);
+    }
+}
+
+/**
+ * PhoneState is everything the frontend needs to draw the connected devices.
+ */
+export class PhoneState {
+    "devices": PhoneDevice[];
+
+    /**
+     * Problem explains why phones cannot be detected on this computer, if so.
+     */
+    "problem": string;
+
+    /** Creates a new PhoneState instance. */
+    constructor($$source: Partial<PhoneState> = {}) {
+        if (!("devices" in $$source)) {
+            this["devices"] = [];
+        }
+        if (!("problem" in $$source)) {
+            this["problem"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PhoneState instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PhoneState {
+        const $$createField0_0 = $$createType6;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("devices" in $$parsedSource) {
+            $$parsedSource["devices"] = $$createField0_0($$parsedSource["devices"]);
+        }
+        return new PhoneState($$parsedSource as Partial<PhoneState>);
+    }
+}
+
+/**
+ * PhoneUploadProblem tells the frontend that an upload from the grid did not
+ * start, or started without some of the photos.
+ */
+export class PhoneUploadProblem {
+    "started": boolean;
+
+    /**
+     * Missing counts photos whose file is gone, such as after removing a card.
+     */
+    "missing": number;
+
+    /** Creates a new PhoneUploadProblem instance. */
+    constructor($$source: Partial<PhoneUploadProblem> = {}) {
+        if (!("started" in $$source)) {
+            this["started"] = false;
+        }
+        if (!("missing" in $$source)) {
+            this["missing"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PhoneUploadProblem instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PhoneUploadProblem {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PhoneUploadProblem($$parsedSource as Partial<PhoneUploadProblem>);
     }
 }
 
@@ -612,5 +775,7 @@ export class UploadBatchStart {
 const $$createType0 = AccountSummary.createFrom;
 const $$createType1 = $Create.Array($$createType0);
 const $$createType2 = $Create.Array($Create.Any);
-const $$createType3 = IPhonePhoto.createFrom;
+const $$createType3 = PhonePhoto.createFrom;
 const $$createType4 = $Create.Array($$createType3);
+const $$createType5 = PhoneDevice.createFrom;
+const $$createType6 = $Create.Array($$createType5);

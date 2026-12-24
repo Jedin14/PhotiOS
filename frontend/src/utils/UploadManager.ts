@@ -145,6 +145,8 @@ class UploadManager {
       this.totalBytesAdjustment = 0;
       this.resetUploadResults();
       this.state.warnings = [];
+      this.state.albumStatus = null;
+      this.state.isCreatingAlbum = false;
     });
 
     // Handle async total bytes update (calculated after uploadStart)

@@ -1,6 +1,6 @@
 # PhotiOS (Google Photos for iOS) — Unlimited Storage
 
-An Apple-styled desktop companion for **Google Photos** with **automatic iPhone detection**, **Live Photos pairing**, **album organization**, and **unlimited Original Quality backup (0 bytes Google Drive quota used)**.
+An Apple-styled desktop companion for **Google Photos** with **automatic iPhone and Android detection**, **Live Photos pairing**, **album organization**, and **unlimited Original Quality backup (0 bytes Google Drive quota used)**.
 
 > *Open Source notice*: PhotiOS is based on and extends the open-source [gotohp](https://github.com/xob0t/gotohp) engine under the MIT License.
 
@@ -8,7 +8,7 @@ An Apple-styled desktop companion for **Google Photos** with **automatic iPhone 
 
 ## Table of Contents
 1. [Quick Start (Running the App)](#1-quick-start)
-2. [iPhone Auto-Detection & Workflow](#2-iphone-auto-detection--workflow)
+2. [Phone Auto-Detection & Workflow](#2-phone-auto-detection--workflow)
 3. [Photo Grid & Previews](#3-photo-grid--previews)
 4. [Upload Options & Album Selection](#4-upload-options--album-selection)
 5. [Unlimited Storage & Zero Quota Explained](#5-unlimited-storage--zero-quota-explained)
@@ -21,49 +21,48 @@ An Apple-styled desktop companion for **Google Photos** with **automatic iPhone 
 
 ## 1. Quick Start
 
-### Standalone Executable
-You do not need to install Node.js, Go, or run terminal commands to use the app.
-* The pre-built standalone Windows app is located at:
-  * **`PhotiOS.exe`** (in this folder)
-  * Or **`app.exe`** / `bin/PhotiOS.exe`
-* Simply **double-click `PhotiOS.exe`** to launch it. It runs as a native Windows GUI app with no background terminal window popping up.
+Download **`gotohp-x64.exe`** from the [latest release](https://github.com/Jedin14/PhotiOS/releases/latest) and double-click it. The file is named after the engine PhotiOS is built on. There is nothing to install, and you can rename it.
+
+The app is not signed, so Windows may show a *"Windows protected your PC"* box the first time. Click **More info**, then **Run anyway**. If it reports that WebView2 is missing, install Microsoft's free WebView2 Runtime.
 
 ---
 
-## 2. iPhone Auto-Detection & Workflow
+## 2. Phone Auto-Detection & Workflow
 
-PhotiOS automatically monitors your PC's USB ports for an Apple iPhone using Windows Portable Devices (WPD) and Shell COM.
+PhotiOS watches for iPhones, Android phones and memory cards through Windows Portable Devices (WPD), the same system File Explorer uses. Access is read-only: nothing on the phone is changed or deleted.
 
 ### How it works:
-1. **Connect your iPhone** to your PC using a Lightning or USB-C cable.
-2. **Unlock your iPhone**. If prompted with *"Trust This Computer?"*, tap **Trust** and enter your passcode.
-3. An elegant Apple-styled banner appears in PhotiOS:
-   > **iPhone Connected — Apple iPhone**  
-   > Ready to check for unsynced photos. `[ Scan Now ]`
-4. Click **Scan Now**:
-   * The app traverses the internal camera DCIM storage (e.g. `202609_a`, `202610_a`).
-   * It calculates SHA-1 checksums for your photos and videos.
-   * It queries Google Photos in real-time to find which files already exist in your cloud library.
-   * Only photos and videos that **have not been uploaded yet** are presented for upload!
+1. **Connect your phone** with a USB cable and **unlock it**.
+   * **iPhone**: if prompted with *"Trust This Computer?"*, tap **Trust** and enter your passcode.
+   * **Android**: tap the *"Charging this device via USB"* notification and choose **File transfer** (also called *MTP* or *Android Auto*).
+2. The phone appears in PhotiOS with its name. Connect several and each gets its own card.
+3. Click **Scan**. The button turns into a progress bar while PhotiOS:
+   * lists the photos and videos, newest first. On Android it looks in `DCIM` and `Pictures`, including those on an SD card.
+   * copies each one, calculates its SHA-1 checksum on the way, and asks Google Photos whether it is already there.
+4. Click **Show new** to start picking photos right away. The rest keep arriving while the scan runs, and you can also leave it running in the background.
+
+The first scan has to read every photo once, because Google Photos only recognizes a photo by a fingerprint of its whole content. After that, PhotiOS remembers what it has checked and only reads new photos. Stopping is safe: the next scan continues where this one left off.
+
+#### Making the first scan faster
+* **Keep Originals on iPhone**: in the iPhone's **Photos** settings, set **Transfer to Mac or PC** to **Keep Originals**. With *Automatic*, the iPhone converts every photo while sending it, which is slow and lowers quality. Do this before your first upload: if converted copies are already in Google Photos, the originals count as different photos and would be uploaded again.
+* **Use a fast cable and port**: the cable is what limits the speed. Phones with USB-C and USB 3 (such as iPhone 15 Pro and most Android flagships) are several times faster with a USB 3 cable in a USB 3 port, often blue or marked *SS*. The charging cable in the box is usually USB 2.
+* **Stop early**: photos are read newest first and large videos last. The scan screen shows how far back it has got, so you can stop once the recent ones are done.
+* **Keep the phone unlocked** during the first scan.
+
+To look for new photos on a phone that is still connected, click the round arrow on its card. To hide a device, swipe its card to the left or click **X**.
 
 ---
 
 ## 3. Photo Grid & Previews
 
-Once the scan completes, you are taken to the **Photo Grid**:
-
-* **Real Thumbnails for HEIC & MOV**: Uses native Windows Shell codecs to extract crisp 320px JPEG thumbnails for all iPhone `.HEIC` photos and `.MOV` videos in ~50ms, cached in `.thumbs` for instant subsequent loads.
-* **Video Badges**: Videos are marked with a `MOV` play badge in the corner.
-* **Selection Controls**:
-  * Click any photo to toggle its selection checkbox.
-  * Use **Select All / Deselect All** to toggle all photos at once.
-  * Selection count badge tracks selected items dynamically.
-* **Fullscreen Lightbox Preview**:
-  * **Double-click** any photo or click the **expand icon** (⤢) on hover.
-  * High-resolution preview with camera metadata (size, format, file name).
-  * Use **Left / Right Arrow keys** (or navigation buttons) to step through photos.
-  * Press **Space** to toggle selection directly from the preview.
-  * Press **Escape** (or click the close button) to exit.
+* **Real thumbnails for HEIC & MOV**, made by Windows and cached for instant loads.
+* **Badges** mark videos, and Live Photos whose video will be uploaded with them. The video part of a Live Photo is only uploaded when **Pair Apple Live Photos** is on.
+* **Selection**: click a photo to select or deselect it, or use **All**.
+* **Drag to upload**: drag a photo onto **Upload** or **To album**. If it is selected, the whole selection comes along.
+* **Preview**: double-click a photo or click the expand icon.
+  * **Left / Right Arrow** moves between photos.
+  * **Space** toggles selection.
+  * **Escape** closes the preview.
 
 ---
 
@@ -71,25 +70,25 @@ Once the scan completes, you are taken to the **Photo Grid**:
 
 When photos are selected, the action bar at the bottom provides two distinct options:
 
-### ☁️ Option A: Upload Only (Direct Upload)
-* Click **Upload Only** to upload the selected photos directly into your main Google Photos library without creating or adding them to an album.
+### ☁️ Option A: Upload (Direct Upload)
+* Click **Upload** to upload the selected photos directly into your main Google Photos library without creating or adding them to an album.
 * 1-click execution — fast and friction-free.
 
-### 📁 Option B: To Album... (Album Sheet)
-Clicking **To Album...** opens an Apple-styled action sheet with three modes:
+### 📁 Option B: To album (Album Sheet)
+Clicking **To album** opens an Apple-styled action sheet with three modes:
 
 1. **✨ New Album**:
    * Type a new album name (e.g. *"Summer Trip"*, *"Family"*).
    * Or click one-tap suggestion chips:
-     * `iPhone Photos`
      * `October 2026` (current month)
      * `September 2026`
-   * Click **Upload to Album** — PhotiOS creates the album in Google Photos and adds all uploaded items to it.
-2. **🔗 Existing Album / Key**:
-   * Enter the exact title of an existing Google Photos album, or paste its `AF1Qip...` album share key.
-   * All uploaded photos will be added into that existing album.
-3. **🗂️ Auto by Month**:
-   * Photos will be automatically grouped into albums named after your iPhone's camera folders (e.g. `202609_a`, `202610_a`).
+     * `Phone Photos`
+   * Click **Upload** — PhotiOS creates the album in Google Photos and adds all uploaded items to it.
+2. **🔗 Existing**:
+   * Open the album on [photos.google.com](https://photos.google.com), copy the address from the browser and paste it. The bare `AF1Qip...` key works too.
+   * All uploaded photos are added to that album. A name is not enough here, because Google would create a second album with the same name.
+3. **🗂️ By folder**:
+   * Photos will be automatically grouped into albums named after the phone's folders (e.g. `202609_a` on an iPhone, `Camera` on Android).
 
 ---
 
@@ -134,7 +133,7 @@ Access settings by clicking the gear icon in the top right:
 | **Pair Apple Live Photos** | **ON** 🟢 | Bundles iPhone `.HEIC` + `.MOV` pairs into interactive Live Photos. |
 | **Update Existing Photos to Live** | **ON** 🟢 | If a static photo was previously uploaded, this updates it into a Live Photo when its video companion is found. |
 | **Disable Unsupported Files Filter** | **OFF** ⚪ | Filters out unsupported files before upload. |
-| **Delete From Host After Upload** | **OFF** ⚪ | Keeps local files on your device (leaves iPhone files untouched). |
+| **Delete From Host After Upload** | **OFF** ⚪ | Keeps local files on your computer. Phones are never changed either way, but when this is ON, photos uploaded from a memory card are deleted from the card. |
 
 ---
 
@@ -165,6 +164,13 @@ PhotiOS supports three connection methods:
 3. Ensure the Apple Mobile Device USB Driver is working (iTunes or Apple Devices app from Microsoft Store can help ensure drivers are installed).
 4. Re-plug the USB cable.
 
+#### Q: My Android phone is plugged in but the app doesn't detect it.
+1. **Unlock the phone** and open the USB notification. Choose **File transfer**. In *charging only* mode, the phone does not show up on the PC at all.
+2. Check that the phone appears in File Explorer. If not, try another cable, as some only charge.
+
+#### Q: Some photos could not be read from my iPhone.
+With *Optimize iPhone Storage* on, some originals exist only in iCloud. Open them on the phone to download them, or switch to *Download and Keep Originals*, then scan again.
+
 #### Q: How can I verify that an uploaded photo used 0 bytes of storage?
 1. Open [photos.google.com](https://photos.google.com).
 2. Click any photo and tap the **ⓘ Info** icon.
@@ -173,10 +179,14 @@ PhotiOS supports three connection methods:
    and `"Uploaded from Pixel XL"`.
 4. Check your Google One storage quota at [one.google.com/storage](https://one.google.com/storage) — the Google Photos usage will not increase.
 
-#### Q: Where are cached iPhone files stored?
-Temporary scan caches and thumbnails are stored in:  
-`%LOCALAPPDATA%\gotohp\iphone_cache\`  
-You can delete this directory at any time; `gotohp` will re-create it as needed.
+#### Q: Where are cached files stored?
+In `%LOCALAPPDATA%\gotohp\`:
+* `phone_cache` holds copies of photos that are not uploaded yet. They are removed at the next scan after uploading.
+* `phone_thumbs` holds thumbnails.
+* `last_scan.txt` shows how long the last scan took and why, without any file names.
+* `phone_index_v1.txt` and `synced_v2.txt` remember what has been checked. Deleting them makes the next scan read the whole phone again.
+
+Older versions copied every photo to `iphone_cache`. It is no longer used and can be deleted to free up space.
 
 ---
 

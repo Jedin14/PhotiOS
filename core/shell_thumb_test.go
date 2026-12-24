@@ -1,3 +1,5 @@
+//go:build !cli
+
 package core
 
 import (
@@ -26,7 +28,7 @@ func TestExtractWindowsShellThumbnail(t *testing.T) {
 	if heicFile != "" {
 		t.Logf("Testing HEIC thumbnail generation on: %s", heicFile)
 		start := time.Now()
-		thumb, err := GenerateThumbnail(heicFile, 160)
+		thumb, err := GenerateThumbnail(t.Context(), heicFile, 160)
 		elapsed := time.Since(start)
 		if err != nil {
 			t.Errorf("HEIC failed: %v", err)
@@ -36,7 +38,7 @@ func TestExtractWindowsShellThumbnail(t *testing.T) {
 
 		// Second call should hit disk cache
 		start = time.Now()
-		thumbCached, err := GenerateThumbnail(heicFile, 160)
+		thumbCached, err := GenerateThumbnail(t.Context(), heicFile, 160)
 		elapsedCached := time.Since(start)
 		if err != nil || len(thumbCached) != len(thumb) {
 			t.Errorf("Cached call failed: %v", err)
@@ -47,7 +49,7 @@ func TestExtractWindowsShellThumbnail(t *testing.T) {
 
 	if movFile != "" {
 		t.Logf("Testing MOV thumbnail generation on: %s", movFile)
-		thumb, err := GenerateThumbnail(movFile, 160)
+		thumb, err := GenerateThumbnail(t.Context(), movFile, 160)
 		if err != nil {
 			t.Errorf("MOV failed: %v", err)
 		} else {

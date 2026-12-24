@@ -71,18 +71,44 @@ func TestIsValidMediaFile(t *testing.T) {
 	}
 }
 
-func TestSyncCache(t *testing.T) {
-	testHash := sha1.Sum([]byte("test image data"))
-	AddHashToSyncCache(testHash[:])
-
-	cache := loadSyncCache()
-	hashKey := filepath.Clean(string(testHash[:]))
-	_ = hashKey
-	hashHex := ""
-	for _, b := range testHash {
-		hashHex += string("0123456789abcdef"[b>>4]) + string("0123456789abcdef"[b&0xf])
+func TestIsValidMediaFileKnowsEverySupportedFormat(t *testing.T) {
+	dir := t.TempDir()
+	for name, header := range map[string]string{
+		"a.mkv": "\x1A\x45\xDF\xA3", "a.webm": "\x1A\x45\xDF\xA3", "a.avi": "RIFF\x00\x00\x00\x00AVI LIST",
+		"a.wmv": "\x30\x26\xB2\x75", "a.mpg": "\x00\x00\x01\xBA", "a.bmp": "BM", "a.ts": "\x47", "a.m2ts": "\x00\x00\x00\x00\x47",
+		"a.orf": "IIRO", "a.rw2": "IIU\x00", "a.raf": "FUJIFILMCCD-RAW", "a.webp": "RIFF\x00\x00\x00\x00WEBPVP8 ", "a.3gp": "\x00\x00\x00\x18ftyp3gp4",
+	} {
+		data := make([]byte, 2048)
+		copy(data, header)
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if !IsValidMediaFile(path) {
+			t.Errorf("%s rejected as damaged", name)
+		}
 	}
-	if !cache[hashHex] {
-		t.Errorf("expected hash %s to be present in sync cache", hashHex)
+}
+
+func TestSyncCache(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	hash := sha1.Sum([]byte("test image data"))
+
+	if isHashSynced("a@example.com", hash[:]) {
+		t.Fatal("unknown hash reported as synced")
+	}
+	AddHashToSyncCache("A@example.com", hash[:])
+	if !isHashSynced("a@example.com", hash[:]) {
+		t.Fatal("recorded hash not reported as synced")
+	}
+	// Another account has its own library, so nothing carries over to it.
+	if isHashSynced("b@example.com", hash[:]) {
+		t.Fatal("hash leaked to another account")
+	}
+
+	// A fresh process must see what an earlier one recorded.
+	reopened := &keyLog{fileName: syncedLog.fileName}
+	if _, ok := reopened.get(syncCacheKey("a@example.com", hash[:])); !ok {
+		t.Fatal("hash was not persisted")
 	}
 }
